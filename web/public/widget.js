@@ -124,33 +124,52 @@
       }
     }
 
-    /* Tooltip Banner on Hover */
+    /* Tooltip Banner on Hover & Discreet Notice */
     .dibisa-tooltip {
       position: fixed;
-      bottom: 34px;
-      ${isRight ? "right: 92px;" : "left: 92px;"}
-      background: rgba(15, 23, 42, 0.92);
+      bottom: 28px;
+      ${isRight ? "right: 94px;" : "left: 94px;"}
+      background: rgba(10, 17, 40, 0.94);
       color: #ffffff;
-      padding: 8px 14px;
+      padding: 9px 16px;
       border-radius: 12px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       white-space: nowrap;
       pointer-events: none;
-      opacity: 0;
-      transform: translateX(${isRight ? "8px" : "-8px"});
-      transition: all 0.25s ease-out;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      opacity: 1;
+      transform: translateX(0);
+      transition: opacity 0.8s ease, transform 0.4s ease;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
+      z-index: 2147483647;
+    }
+
+    .dibisa-tooltip kbd {
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-family: inherit;
+      font-weight: 700;
+      color: #F4C322;
+    }
+
+    .dibisa-tooltip.fade-out {
+      opacity: 0;
+      transform: translateX(${isRight ? "10px" : "-10px"});
+      pointer-events: none;
     }
 
     .dibisa-fab:hover + .dibisa-tooltip {
       opacity: 1;
       transform: translateX(0);
+      pointer-events: auto;
     }
 
     /* Popover Iframe Container */
@@ -239,10 +258,15 @@
     </svg>
   `;
 
-  // b. Tooltip
+  // b. Tooltip (Discreet Keyboard Hint with 5s Auto Fade-out)
   const tooltip = document.createElement("div");
   tooltip.className = "dibisa-tooltip";
-  tooltip.innerHTML = `<span>3D BISINDO Interpreter</span><span style="opacity:0.6;">(Rian POLMAN)</span>`;
+  tooltip.innerHTML = `<span>Tekan <kbd>Alt+A</kbd> atau ketik huruf apa saja untuk mulai isyarat</span>`;
+
+  // Otomatis memudar (fade out) setelah 5 detik agar rekaman video tetap bersih
+  setTimeout(function () {
+    tooltip.classList.add("fade-out");
+  }, 5000);
 
   // c. Popover Box & Iframe
   const popover = document.createElement("div");
@@ -415,13 +439,83 @@
     setTimeout(openWidget, 800);
   }
 
-  // 9. Ekspos Public JavaScript API ke window.DiBISAWidget
+  // 9. Aksesibilitas Keyboard Global (Live Keypress & Shortcuts)
+  document.addEventListener("keydown", function (e) {
+    // Abaikan jika fokus sedang berada pada elemen form / input
+    const target = e.target;
+    if (target) {
+      const tagName = target.tagName ? target.tagName.toLowerCase() : "";
+      if (tagName === "input" || tagName === "textarea" || tagName === "select") return;
+      if (target.isContentEditable) return;
+    }
+
+    // Alt + A: Toggle Buka / Tutup Widget
+    if (e.altKey && (e.key === "a" || e.key === "A")) {
+      e.preventDefault();
+      toggleWidget();
+      return;
+    }
+
+    // Escape: Tutup modal Rian jika sedang terbuka
+    if (e.key === "Escape") {
+      if (state.isOpen) {
+        e.preventDefault();
+        closeWidget();
+      }
+      return;
+    }
+
+    // Space: Pause / Resume peragaan jika widget sedang terbuka
+    if (e.key === " " || e.code === "Space") {
+      if (state.isOpen) {
+        e.preventDefault();
+        postToIframe({ type: "TOGGLE_PLAY" });
+      }
+      return;
+    }
+
+    // Jangan proses hotkey angka/huruf jika modifier lain aktif
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // Quick Preset Hotkeys (Angka):
+    // 1: "Pionir Pendidikan Politeknik di Indonesia"
+    // 2: "Selamat datang di Politeknik Manufaktur Bandung"
+    // 3: "Aksesibilitas cerdas kemandirian tanpa batas"
+    if (e.key === "1") {
+      e.preventDefault();
+      translateText("Pionir Pendidikan Politeknik di Indonesia");
+      return;
+    }
+    if (e.key === "2") {
+      e.preventDefault();
+      translateText("Selamat datang di Politeknik Manufaktur Bandung");
+      return;
+    }
+    if (e.key === "3") {
+      e.preventDefault();
+      translateText("Aksesibilitas cerdas kemandirian tanpa batas");
+      return;
+    }
+
+    // Mode Abjad Langsung (Live Fingerspelling A-Z):
+    if (/^[a-zA-Z]$/.test(e.key)) {
+      e.preventDefault();
+      const letter = e.key.toUpperCase();
+      translateText(letter);
+      return;
+    }
+  });
+
+  // 10. Ekspos Public JavaScript API ke window.DiBISAWidget
   window.DiBISAWidget = {
     version: "1.0.0",
     open: openWidget,
     close: closeWidget,
     toggle: toggleWidget,
     translate: translateText,
+    togglePlay: function () {
+      postToIframe({ type: "TOGGLE_PLAY" });
+    },
     stop: function () {
       postToIframe({ type: "STOP_SIGN" });
     },

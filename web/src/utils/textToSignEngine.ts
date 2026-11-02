@@ -386,6 +386,24 @@ export function parseTextToSignQueue(
       continue;
     }
 
+    // 0. Mode Abjad Tunggal / Live Fingerspelling (A-Z)
+    if (cleaned.length === 1 && /^[a-z]$/i.test(cleaned)) {
+      const letterUpper = cleaned.toUpperCase();
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: letterUpper,
+        displayWord: letterUpper,
+        type: "fingerspelling",
+        poseKey: letterUpper,
+        assetUrl: "/avatars/rian_neutral.jpg",
+        animationFrames: ["/avatars/rian_neutral.jpg"],
+        durationMs: 950,
+        description: `Peragaan abjad jari BISINDO untuk huruf ${letterUpper}`,
+      });
+      i++;
+      continue;
+    }
+
     // 1. Greedy Multi-Word Matching: Periksa frasa dari 5 kata hingga 2 kata
     let matchedPhrase: PhraseMapping | undefined;
     let matchedWordCount = 0;

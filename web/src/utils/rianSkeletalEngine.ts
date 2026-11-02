@@ -749,6 +749,64 @@ export const SKELETAL_POSE_LIBRARY: Record<string, BoneEulerAngles> = {
       spread: 0.45,
     }),
   },
+
+  // Huruf W: 3 jari tegak (telunjuk, tengah, manis) membentuk huruf "W"
+  W: {
+    [RIAN_BONES.RIGHT_ARM]: [-0.88, -0.18, 0.32],
+    [RIAN_BONES.RIGHT_FOREARM]: [-1.62, 0.10, 0.28],
+    [RIAN_BONES.RIGHT_HAND]: [0.24, 0.28, -0.18],
+    ...createFingerRotations("Right", {
+      thumb: [0.55, -0.65, 0.2],
+      indexCurl: OPEN_CURL,
+      middleCurl: OPEN_CURL,
+      ringCurl: OPEN_CURL,
+      pinkyCurl: FIST_CURL,
+      spread: 0.35,
+    }),
+  },
+
+  // Huruf X: Telunjuk ditekuk mengait (hook), jari lainnya mengepal
+  X: {
+    [RIAN_BONES.RIGHT_ARM]: [-0.88, -0.18, 0.32],
+    [RIAN_BONES.RIGHT_FOREARM]: [-1.62, 0.10, 0.28],
+    [RIAN_BONES.RIGHT_HAND]: [0.24, 0.28, -0.18],
+    ...createFingerRotations("Right", {
+      thumb: [0.35, -0.45, 0],
+      indexCurl: -0.90,
+      middleCurl: FIST_CURL,
+      ringCurl: FIST_CURL,
+      pinkyCurl: FIST_CURL,
+    }),
+  },
+
+  // Huruf Y: Jempol dan kelingking terentang (gestur shaka), jari tengah tertekuk
+  Y: {
+    [RIAN_BONES.RIGHT_ARM]: [-0.88, -0.18, 0.32],
+    [RIAN_BONES.RIGHT_FOREARM]: [-1.62, 0.10, 0.28],
+    [RIAN_BONES.RIGHT_HAND]: [0.26, 0.28, -0.18],
+    ...createFingerRotations("Right", {
+      thumb: [0.65, -0.75, 0.25],
+      indexCurl: FIST_CURL,
+      middleCurl: FIST_CURL,
+      ringCurl: FIST_CURL,
+      pinkyCurl: OPEN_CURL,
+      spread: 0.50,
+    }),
+  },
+
+  // Huruf Z: Telunjuk teracung ke depan membentuk garis imajiner "Z"
+  Z: {
+    [RIAN_BONES.RIGHT_ARM]: [-0.88, -0.18, 0.32],
+    [RIAN_BONES.RIGHT_FOREARM]: [-1.62, 0.10, 0.28],
+    [RIAN_BONES.RIGHT_HAND]: [0.24, 0.28, -0.18],
+    ...createFingerRotations("Right", {
+      thumb: [0.45, -0.55, 0],
+      indexCurl: OPEN_CURL,
+      middleCurl: FIST_CURL,
+      ringCurl: FIST_CURL,
+      pinkyCurl: FIST_CURL,
+    }),
+  },
 };
 
 // Aliaskan variasi nama isyarat ke preset kunci utama

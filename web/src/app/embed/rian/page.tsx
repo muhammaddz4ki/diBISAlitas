@@ -166,15 +166,78 @@ export default function EmbedRianPage() {
           sequencePlayer.setEnableTTS(!ttsEnabled);
           break;
 
+        case "TOGGLE_PLAY":
+          if (sequencePlayer.isPlaying) {
+            sequencePlayer.pause();
+          } else {
+            sequencePlayer.resume();
+          }
+          break;
+
         case "PING":
           postToParent({ type: "PONG" });
           break;
       }
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+
+      if (e.altKey && (e.key === "a" || e.key === "A")) {
+        e.preventDefault();
+        postToParent({ type: "DIBISA_CLOSE_REQUEST" });
+        return;
+      }
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        postToParent({ type: "DIBISA_CLOSE_REQUEST" });
+        return;
+      }
+
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        if (sequencePlayer.isPlaying) {
+          sequencePlayer.pause();
+        } else {
+          sequencePlayer.resume();
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "1") {
+        e.preventDefault();
+        handlePlaySentence("Pionir Pendidikan Politeknik di Indonesia");
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        handlePlaySentence("Selamat datang di Politeknik Manufaktur Bandung");
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        handlePlaySentence("Aksesibilitas cerdas kemandirian tanpa batas");
+        return;
+      }
+
+      if (/^[a-zA-Z]$/.test(e.key)) {
+        e.preventDefault();
+        handlePlaySentence(e.key.toUpperCase());
+        return;
+      }
+    };
+
     window.addEventListener("message", handleHostMessage);
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("message", handleHostMessage);
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [handlePlaySentence, postToParent, sequencePlayer, ttsEnabled]);
 
