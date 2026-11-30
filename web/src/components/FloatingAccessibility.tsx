@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Accessibility,
@@ -36,6 +37,7 @@ import Bisindo3DCharacter, { AvatarModelId } from "@/components/Bisindo3DCharact
 import { subscribeBisindoItems } from "@/lib/bisindoService";
 import { BisindoItem } from "@/lib/types";
 import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
+import { useGlobalSignSelection } from "@/hooks/useGlobalSignSelection";
 import { usePathname } from "next/navigation";
 
 export default function FloatingAccessibility() {
@@ -58,12 +60,57 @@ export default function FloatingAccessibility() {
   const avatarModel: AvatarModelId = "rian";
   const [showWordDrawer, setShowWordDrawer] = useState(false);
   const [dbVocab, setDbVocab] = useState<BisindoItem[]>([]);
+  const [globalSignSelectionEnabled, setGlobalSignSelectionEnabled] = useState(true);
+  const [portalMounted, setPortalMounted] = useState(false);
+
+  useEffect(() => {
+    setPortalMounted(true);
+    try {
+      const saved = localStorage.getItem("a11y_sign_selection");
+      if (saved === "0") setGlobalSignSelectionEnabled(false);
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+  }, []);
+
+  const toggleGlobalSignSelection = useCallback(() => {
+    setGlobalSignSelectionEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("a11y_sign_selection", next ? "1" : "0");
+      } catch {
+        // Abaikan error penyimpanan
+      }
+      return next;
+    });
+  }, []);
 
   // Sequence Player untuk Text-to-Sign Rian POLMAN
   const sequencePlayer = useSignSequencePlayer({
     customDictionary: dbVocab,
     defaultSpeed: bisindoSpeed,
     enableTTS: false,
+  });
+
+  const handleGlobalTranslate = useCallback(
+    (text: string, autoOpen: boolean) => {
+      if (!text || !text.trim()) return;
+      if (autoOpen) {
+        setBisindo3dOpen(true);
+        setIsOpen(false);
+      }
+      sequencePlayer.loadSentence(text);
+      setTimeout(() => {
+        sequencePlayer.play();
+      }, 80);
+    },
+    [sequencePlayer]
+  );
+
+  const { pendingSelection, triggerPendingTranslation } = useGlobalSignSelection({
+    enabled: globalSignSelectionEnabled && !pathname?.startsWith("/embed"),
+    isPanelOpen: bisindo3dOpen,
+    onTranslate: handleGlobalTranslate,
   });
 
   useEffect(() => {
@@ -363,7 +410,7 @@ export default function FloatingAccessibility() {
   }
 
   return (
-    <div className="fixed bottom-6 right-6 z-[9999] font-sans">
+    <div className="fixed bottom-6 right-6 z-[9999] font-sans" data-rian-ui="true">
       <style dangerouslySetInnerHTML={{ __html: `
         .a11y-content-wrapper {
           filter: ${highContrast && grayscaleMode ? 'contrast(1.25) grayscale(100%)' : highContrast ? 'contrast(1.25) saturate(1.2)' : grayscaleMode ? 'grayscale(100%)' : 'none'} !important;
@@ -535,6 +582,15 @@ export default function FloatingAccessibility() {
                   subtitle="Asisten isyarat 3D interaktif"
                   colorClass="bg-gradient-to-br from-blue-500 to-indigo-600" 
                   shadowClass="shadow-[0_8px_20px_rgba(59,130,246,0.4)]"
+                />
+                <FeatureCard
+                  active={globalSignSelectionEnabled}
+                  onClick={toggleGlobalSignSelection}
+                  icon={Pointer}
+                  title="Blok / Tahan Teks"
+                  subtitle="Terjemahkan kalimat saat diblok atau ditahan"
+                  colorClass="bg-gradient-to-br from-[#1B9981] to-teal-600"
+                  shadowClass="shadow-[0_8px_20px_rgba(27,153,129,0.35)]"
                 />
               </div>
 
@@ -797,6 +853,27 @@ export default function FloatingAccessibility() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {portalMounted &&
+        pendingSelection &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <button
+            type="button"
+            data-rian-ui="true"
+            onClick={triggerPendingTranslation}
+            style={{
+              left: `${pendingSelection.x}px`,
+              top: `${pendingSelection.y}px`,
+              transform: "translateX(-50%)",
+            }}
+            className="fixed z-[9999] px-3.5 py-2 rounded-full bg-[#1B9981] hover:bg-[#15806c] text-white text-xs font-bold shadow-[0_8px_24px_rgba(27,153,129,0.45)] border border-white/30 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform hover:scale-105 active:scale-95"
+          >
+            <Hand className="w-3.5 h-3.5 shrink-0" />
+            <span>Terjemahkan BISINDO</span>
+          </button>,
+          document.body
+        )}
     </div>
   );
 }

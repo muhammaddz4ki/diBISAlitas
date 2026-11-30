@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BISINDO_DICTIONARY } from "@/utils/bisindoDictionary";
+import {
+  BISINDO_DICTIONARY,
+  lookupBisindoEntry,
+  resolveBisindoStemOrSynonym,
+} from "@/utils/bisindoDictionary";
 
 export type BisindoSentenceType = "statement" | "question" | "urgent";
 
@@ -17,15 +21,16 @@ const VALID_VOCAB_KEYS = Object.values(BISINDO_DICTIONARY)
 const VALID_VOCAB_LIST_STR = VALID_VOCAB_KEYS.join(", ");
 
 const SYSTEM_PROMPT = `Anda adalah ahli linguistik BISINDO (Bahasa Isyarat Indonesia).
-Tugas Anda: ubah kalimat Bahasa Indonesia formal (SPOK) menjadi urutan Gloss BISINDO alami yang padat dan siap diperagakan oleh avatar 3D.
+Tugas Anda: ubah kalimat input (Bahasa Indonesia maupun Bahasa Inggris) menjadi urutan Gloss BISINDO alami yang padat (maksimal 6-10 token) untuk avatar 3D.
 
-ATURAN LINGUISTIK BISINDO:
+ATURAN MUTLAK CLOSED-VOCABULARY:
 1. Susun ulang urutan kata mengikuti pola alami BISINDO: [Waktu] -> [Topik/Subjek] -> [Predikat/Komentar/Objek] -> [Kata Tanya di akhir].
-2. Hapus kata sambung dan partikel kosong yang tidak memiliki isyarat leksikal (seperti: "yang", "untuk", "dalam", "pada", "adalah", "dari", "secara", "terhadap", "itu", "ini", "tersebut", "sebagai").
-3. WAJIB petakan makna kata ke KUNCI KOSAKATA VALID di bawah ini. Jika ada sinonim atau kata berimbuhan, pilih kunci valid yang paling dekat maknanya:
+2. Hapus kata sambung dan partikel kosong ("yang", "untuk", "dalam", "pada", "adalah", "dari", "secara", "terhadap", "itu", "ini", "the", "and", "for", "with", "of", "to", "in").
+3. ATURAN MUTLAK: Setiap item di "glossTokens" WAJIB berasal persis dari daftar KUNCI KOSAKATA VALID di bawah ini. DILARANG mengeluarkan kata umum Bahasa Indonesia atau kata berstrip (seperti "sehari-hari", "memfasilitasi", "terdepan", "energi") yang tidak ada di daftar kunci -- wajib petakan maknanya ke padanan terdekat yang ADA di daftar kunci:
 [${VALID_VOCAB_LIST_STR}]
-4. HANYA keluarkan token di luar daftar kunci di atas jika kata tersebut benar-benar nama orang, merek, atau nama kota/tempat khusus (misal: "Dzaki", "Bandung", "Polman", "diBISAlitas") agar dieja jari (fingerspelling). JANGAN pernah mengeluarkan kata umum Bahasa Indonesia di luar kamus jika maknanya bisa diwakili kunci kamus yang tersedia.
-5. Tentukan "sentenceType":
+4. DUKUNGAN BILINGUAL (ID & EN): Jika teks input berbahasa Inggris (misal "Smart Accessibility, Unlimited Independence"), terjemahkan maknanya langsung ke urutan kunci kamus BISINDO Bahasa Indonesia di atas (misal ["aksesibilitas", "cerdas", "tanpa", "batas", "mandiri"]). DILARANG mengeluarkan kata berbahasa Inggris.
+5. PENGECUALIAN FINGERSPELLING: HANYA izinkan token di luar daftar kunci jika benar-benar NAMA DIRI, NAMA TEMPAT, atau NAMA MEREK (seperti "diBISAlitas", "Polman", "Bandung", "Dzaki", "BiSAFE"), wajib diawali huruf kapital, tanpa tanda hubung, dan maksimal 2 nama diri per kalimat.
+6. Tentukan "sentenceType":
    - "question" jika kalimat bertanya (mengandung kata tanya atau tanda tanya)
    - "urgent" jika bermakna darurat, bahaya, atau permohonan pertolongan mendesak
    - "statement" untuk kalimat pernyataan atau sapaan biasa.
@@ -68,6 +73,44 @@ function fallbackResponse(): NextResponse<GlossApiResponse> {
   );
 }
 
+const PROPER_NOUN_PATTERN = /^(?:diBISA[A-Za-z0-9]*|[A-Z][A-Za-z0-9]{1,11})$/;
+
+function sanitizeGlossTokens(rawTokens: unknown[]): string[] {
+  const sanitized: string[] = [];
+  let properNounCount = 0;
+
+  for (const item of rawTokens) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 40) continue;
+
+    // 1. Cek kecocokan langsung di bisindoDictionary atau stemmer/sinonim
+    const directEntry = lookupBisindoEntry(trimmed);
+    if (directEntry) {
+      if (sanitized[sanitized.length - 1] !== directEntry.key) {
+        sanitized.push(directEntry.key);
+      }
+      continue;
+    }
+
+    const stemmedKey = resolveBisindoStemOrSynonym(trimmed);
+    if (stemmedKey && BISINDO_DICTIONARY[stemmedKey]) {
+      if (sanitized[sanitized.length - 1] !== stemmedKey) {
+        sanitized.push(stemmedKey);
+      }
+      continue;
+    }
+
+    // 2. Jika bukan kata kamus: hanya loloskan jika nama diri/merek/kota (maks 2 per kalimat)
+    if (!trimmed.includes("-") && PROPER_NOUN_PATTERN.test(trimmed) && properNounCount < 2) {
+      sanitized.push(trimmed);
+      properNounCount++;
+    }
+  }
+
+  return sanitized;
+}
+
 function parseGlossContent(contentStr: string): Omit<GlossApiResponse, "cached"> | null {
   if (typeof contentStr !== "string" || !contentStr.trim()) {
     return null;
@@ -84,9 +127,7 @@ function parseGlossContent(contentStr: string): Omit<GlossApiResponse, "cached">
     return null;
   }
 
-  const sanitizedTokens = parsed.glossTokens
-    .map((t: unknown) => (typeof t === "string" ? t.trim() : ""))
-    .filter((t: string) => t.length > 0 && t.length <= 40);
+  const sanitizedTokens = sanitizeGlossTokens(parsed.glossTokens);
 
   if (sanitizedTokens.length === 0) {
     return null;
