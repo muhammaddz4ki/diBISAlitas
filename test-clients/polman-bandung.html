@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Politeknik Manufaktur Bandung — Pionir Pendidikan Politeknik di Indonesia</title>
+  
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="https://polman-bandung.ac.id/wp-content/uploads/2025/01/cropped-logo-polman-32x32.png">
+
+  <!-- Google Fonts: Montserrat, Poppins, Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=Poppins:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- FontAwesome 6 Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+
+  <style>
+    :root {
+      --polman-navy: #000080;
+      --polman-deep-blue: #001d75;
+      --polman-dark: #0a1128;
+      --polman-gold: #f4c322;
+      --polman-accent-blue: #013880;
+      --polman-gray-bg: #f8fafc;
+      --polman-text: #334155;
+      --polman-border: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--polman-text);
+      background-color: #ffffff;
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+
+    /* 1. Top Bar */
+    .top-bar {
+      background: var(--polman-dark);
+      color: #EDEDED;
+      font-size: 12px;
+      padding: 9px 48px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: 'Montserrat', sans-serif;
+    }
+
+    .top-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+
+    .top-bar-left span {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .top-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+    }
+
+    .top-bar-right a {
+      color: #EDEDED;
+      text-decoration: none;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      transition: color 0.2s;
+    }
+
+    .top-bar-right a:hover {
+      color: var(--polman-gold);
+    }
+
+    .top-bar-right a.highlight-gold {
+      color: var(--polman-gold);
+    }
+
+    /* 2. Main Navigation Bar */
+    .main-navbar {
+      background: #ffffff;
+      padding: 14px 48px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 999;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+      transition: all 0.3s ease;
+    }
+
+    .brand-logo-wrap {
+      display: flex;
+      align-items: center;
+      text-decoration: none;
+    }
+
+    .brand-logo-img {
+      height: 56px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .nav-menu-list {
+      display: flex;
+      align-items: center;
+      list-style: none;
+      gap: 26px;
+      font-family: 'Montserrat', sans-serif;
+    }
+
+    .nav-item {
+      position: relative;
+    }
+
+    .nav-link {
+      color: #1e293b;
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      transition: color 0.2s;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 0;
+    }
+
+    .nav-link:hover,
+    .nav-link.active {
+      color: var(--polman-navy);
+    }
+
+    .nav-link i.fa-angle-down {
+      font-size: 11px;
+      opacity: 0.6;
+    }
+
+    .btn-portal-pmb {
+      background: var(--polman-navy);
+      color: #ffffff !important;
+      padding: 8px 18px;
+      border-radius: 9999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      font-family: 'Montserrat', sans-serif;
+      transition: background-color 0.2s, transform 0.1s;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-portal-pmb:hover {
+      background: var(--polman-accent-blue);
+      transform: translateY(-1px);
+    }
+
+    /* 3. Hero Section */
+    .hero-section {
+      position: relative;
+      background: url('https://polman-bandung.ac.id/wp-content/uploads/2026/06/2-scaled.jpg') center center / cover no-repeat;
+      min-height: 580px;
+      display: flex;
+      align-items: center;
+      color: #ffffff;
+      padding: 60px 48px;
+      overflow: hidden;
+    }
+
+    .hero-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(135deg, rgba(0, 29, 117, 0.88) 0%, rgba(10, 17, 40, 0.84) 100%);
+      z-index: 1;
+    }
+
+    .hero-container {
+      position: relative;
+      z-index: 2;
+      max-width: 1200px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .hero-content {
+      max-width: 700px;
+    }
+
+    .hero-est-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--polman-gold);
+      margin-bottom: 12px;
+      border-left: 3px solid var(--polman-gold);
+      padding-left: 10px;
+    }
+
+    .hero-subhead {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 21px;
+      font-weight: 300;
+      color: #e2e8f0;
+      margin-bottom: 12px;
+      letter-spacing: 0.02em;
+    }
+
+    .hero-headline {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 52px;
+      font-weight: 800;
+      line-height: 1.15;
+      color: #ffffff;
+      margin-bottom: 26px;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-buttons {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 24px;
+    }
+
+    .btn-hero-primary {
+      background-color: #5c677d;
+      color: #ffffff;
+      text-decoration: none;
+      padding: 14px 34px;
+      border-radius: 30px;
+      font-weight: 600;
+      font-size: 14px;
+      font-family: 'Poppins', sans-serif;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.25s ease;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+    }
+
+    .btn-hero-primary:hover {
+      background-color: #ffffff;
+      color: #161765;
+      transform: translateY(-2px);
+    }
+
+    .btn-hero-secondary {
+      background-color: var(--polman-gold);
+      color: var(--polman-dark);
+      text-decoration: none;
+      padding: 14px 34px;
+      border-radius: 30px;
+      font-weight: 700;
+      font-size: 14px;
+      font-family: 'Poppins', sans-serif;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.25s ease;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+    }
+
+    .btn-hero-secondary:hover {
+      background-color: #ffffff;
+      color: var(--polman-dark);
+      transform: translateY(-2px);
+    }
+
+    .hero-video-widget {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .video-play-btn {
+      width: 110px;
+      height: 110px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.12);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.3s ease;
+      text-decoration: none;
+    }
+
+    .video-play-btn:hover {
+      transform: scale(1.08);
+      background: rgba(255, 255, 255, 0.25);
+      border-color: var(--polman-gold);
+    }
+
+    .video-play-btn img {
+      width: 68px;
+      height: 68px;
+      object-fit: contain;
+    }
+
+    .video-play-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: #cbd5e1;
+      letter-spacing: 0.04em;
+    }
+
+    /* 4. Banner Sarjana Terapan Alih Jenjang */
+    .announcement-banner {
+      background: linear-gradient(90deg, #001d75 0%, #000080 100%);
+      color: #ffffff;
+      padding: 14px 48px;
+      text-align: center;
+      border-bottom: 2px solid var(--polman-gold);
+    }
+
+    .announcement-link {
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      transition: color 0.2s;
+      font-family: 'Montserrat', sans-serif;
+    }
+
+    .announcement-link:hover {
+      color: var(--polman-gold);
+    }
+
+    .announcement-link i {
+      color: var(--polman-gold);
+      font-size: 16px;
+    }
+
+    /* 5. Section Vokasi Tangguh */
+    .section-vokasi {
+      padding: 70px 48px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .section-header {
+      margin-bottom: 40px;
+    }
+
+    .section-title {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 32px;
+      font-weight: 800;
+      color: #1e293b;
+      margin-bottom: 14px;
+    }
+
+    .section-title span.blue {
+      color: var(--polman-navy);
+    }
+
+    .section-desc {
+      font-size: 16px;
+      color: #475569;
+      line-height: 1.8;
+      max-width: 980px;
+    }
+
+    .vokasi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 28px;
+      margin-top: 40px;
+    }
+
+    .vokasi-card {
+      background: #ffffff;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+      border: 1px solid var(--polman-border);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .vokasi-card:hover {
+      transform: translateY(-6px);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.1);
+    }
+
+    .vokasi-card-img {
+      width: 100%;
+      height: 220px;
+      object-fit: cover;
+    }
+
+    .vokasi-card-body {
+      padding: 24px;
+    }
+
+    .vokasi-card-title {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--polman-navy);
+      margin-bottom: 10px;
+    }
+
+    .vokasi-card-text {
+      font-size: 14px;
+      color: #64748b;
+      line-height: 1.65;
+    }
+
+    /* 6. Section Jurusan & Program Studi */
+    .section-departments {
+      background-color: var(--polman-gray-bg);
+      padding: 70px 48px;
+      border-top: 1px solid var(--polman-border);
+      border-bottom: 1px solid var(--polman-border);
+    }
+
+    .dept-container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .dept-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 22px;
+      margin-top: 36px;
+    }
+
+    .dept-card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 28px 22px;
+      border: 1px solid var(--polman-border);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+      transition: all 0.25s ease;
+    }
+
+    .dept-card:hover {
+      border-color: var(--polman-navy);
+      transform: translateY(-4px);
+    }
+
+    .dept-icon-box {
+      width: 52px;
+      height: 52px;
+      border-radius: 10px;
+      background: #eef2ff;
+      color: var(--polman-navy);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      margin-bottom: 18px;
+    }
+
+    .dept-title {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--polman-dark);
+      margin-bottom: 10px;
+      line-height: 1.35;
+    }
+
+    .dept-list {
+      list-style: none;
+      font-size: 12.5px;
+      color: #64748b;
+    }
+
+    .dept-list li {
+      margin-bottom: 6px;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .dept-list li i {
+      color: var(--polman-navy);
+      font-size: 10px;
+      margin-top: 4px;
+    }
+
+    /* 7. Section Berita Terbaru */
+    .section-news {
+      padding: 70px 48px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .news-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 26px;
+      margin-top: 36px;
+    }
+
+    .news-card {
+      background: #ffffff;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--polman-border);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .news-card-img {
+      width: 100%;
+      height: 190px;
+      object-fit: cover;
+    }
+
+    .news-card-body {
+      padding: 20px;
+      flex-grow: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .news-date {
+      font-size: 12px;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .news-title {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--polman-deep-blue);
+      line-height: 1.45;
+      margin-bottom: 14px;
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+
+    .news-title:hover {
+      color: var(--polman-navy);
+    }
+
+    .news-link {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--polman-navy);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: auto;
+    }
+
+    /* 8. Footer */
+    .footer-main {
+      background: var(--polman-dark);
+      color: #cbd5e1;
+      padding: 60px 48px 24px;
+      border-top: 4px solid var(--polman-navy);
+      font-size: 13.5px;
+    }
+
+    .footer-container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 2fr 1.2fr 1.2fr 1.5fr;
+      gap: 36px;
+      padding-bottom: 40px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .footer-col h4 {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+      margin-bottom: 18px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .footer-col p {
+      color: #94a3b8;
+      line-height: 1.7;
+      margin-bottom: 12px;
+    }
+
+    .footer-links {
+      list-style: none;
+    }
+
+    .footer-links li {
+      margin-bottom: 9px;
+    }
+
+    .footer-links a {
+      color: #94a3b8;
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+
+    .footer-links a:hover {
+      color: var(--polman-gold);
+    }
+
+    .footer-bottom {
+      max-width: 1200px;
+      margin: 20px auto 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: #64748b;
+    }
+
+    @media (max-width: 992px) {
+      .top-bar { padding: 9px 24px; flex-direction: column; gap: 8px; }
+      .main-navbar { padding: 12px 24px; }
+      .nav-menu-list { display: none; }
+      .hero-section { padding: 40px 24px; }
+      .hero-headline { font-size: 38px; }
+      .vokasi-grid, .dept-grid, .news-grid { grid-template-columns: 1fr; }
+      .footer-container { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Bar -->
+  <div class="top-bar">
+    <div class="top-bar-left">
+      <span><i class="fa-solid fa-phone"></i> (+62 22) 2500241</span>
+      <span>•</span>
+      <span><i class="fa-solid fa-envelope"></i> sekretariat@polman-bandung.ac.id</span>
+    </div>
+    <div class="top-bar-right">
+      <a target="_blank" href="https://jelajah.polman-bandung.ac.id/">
+        <i class="fa-solid fa-map"></i>
+        <span>Jelajah Polman Bandung</span>
+      </a>
+      <a target="_blank" href="https://polman-bandung.ac.id/wp-content/uploads/2026/04/Info-Prodi-26.pdf" class="highlight-gold">
+        <i class="fa-solid fa-clipboard-list"></i>
+        <span>Info Penerimaan Mahasiswa Baru</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Main Navigation Bar -->
+  <header class="main-navbar">
+    <a href="https://polman-bandung.ac.id" class="brand-logo-wrap" title="Politeknik Manufaktur Bandung">
+      <img src="https://polman-bandung.ac.id/wp-content/uploads/2025/01/logo_polman_blu.png" alt="Logo Resmi POLMAN Bandung & BLU" class="brand-logo-img">
+    </a>
+
+    <nav>
+      <ul class="nav-menu-list">
+        <li class="nav-item"><a href="#" class="nav-link active">Beranda</a></li>
+        <li class="nav-item"><a href="#" class="nav-link">Tentang <i class="fa-solid fa-angle-down"></i></a></li>
+        <li class="nav-item"><a href="#" class="nav-link">Pendidikan <i class="fa-solid fa-angle-down"></i></a></li>
+        <li class="nav-item"><a href="#" class="nav-link">Penelitian</a></li>
+        <li class="nav-item"><a href="#" class="nav-link">Kemahasiswaan</a></li>
+        <li class="nav-item"><a href="#" class="nav-link">Layanan Bisnis</a></li>
+        <li class="nav-item">
+          <a href="https://pmb.polman-bandung.ac.id" target="_blank" class="btn-portal-pmb">
+            <i class="fa-solid fa-graduation-cap"></i>
+            Seleksi Masuk
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </header>
+
+  <!-- Hero Section (Persis Landing Page Resmi) -->
+  <section class="hero-section">
+    <div class="hero-overlay"></div>
+    <div class="hero-container">
+      <div class="hero-content">
+        <div class="hero-est-badge">
+          POLMAN BANDUNG est. 1977
+        </div>
+        <div class="hero-subhead">
+          Politeknik Negeri Pertama di Indonesia sejak tahun 1977
+        </div>
+        <h1 class="hero-headline">
+          Pionir Pendidikan<br>Politeknik di Indonesia
+        </h1>
+        <div class="hero-buttons">
+          <a href="https://polman-bandung.ac.id/program-pendidikan/" class="btn-hero-primary" target="_blank">
+            Program Pendidikan <i class="fa-solid fa-chevron-right"></i>
+          </a>
+          <a href="https://pmb.polman-bandung.ac.id/" class="btn-hero-secondary" target="_blank">
+            Seleksi Masuk (PMB) <i class="fa-solid fa-arrow-right"></i>
+          </a>
+        </div>
+      </div>
+
+      <div class="hero-video-widget">
+        <a href="https://polman-bandung.ac.id/wp-content/uploads/2026/05/Compro-Polman-compressed2.mp4" target="_blank" class="video-play-btn" title="Putar Video Profil POLMAN Bandung">
+          <img src="https://polman-bandung.ac.id/wp-content/uploads/2025/03/button2.png" alt="Tombol Play Video Profil">
+        </a>
+        <div class="video-play-label">Profil Kampus POLMAN</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Banner Sarjana Terapan Alih Jenjang -->
+  <div class="announcement-banner">
+    <a href="https://pmb.polman-bandung.ac.id/penerimaan-mahasiswa-baru-jalur-seleksi-sarjana-terapan-alih-jenjang-gelombang-2-tahun-akademik-2026-2027/" target="_blank" class="announcement-link">
+      <i class="fa-solid fa-angle-double-right"></i>
+      Informasi Penerimaan Mahasiswa Baru Sarjana Terapan Alih Jenjang
+      <i class="fa-solid fa-angle-double-left"></i>
+    </a>
+  </div>
+
+  <!-- Section Vokasi Tangguh, Industri Tumbuh -->
+  <section class="section-vokasi">
+    <div class="section-header">
+      <h2 class="section-title"><span class="blue">Vokasi Tangguh,</span> Industri Tumbuh</h2>
+      <p class="section-desc">
+        <strong>Vokasi Tangguh, Industri Tumbuh</strong> mencerminkan komitmen Politeknik Manufaktur Bandung (Polman Bandung) dalam mencetak lulusan vokasi yang kompeten, adaptif, dan siap kerja di dunia industri. Melalui pendekatan pembelajaran berbasis Production-Based Education (PBE) serta kerja sama kemitraan yang erat dengan sektor industri manufaktur, Polman Bandung memastikan setiap mahasiswa tidak hanya menguasai teori, tetapi juga memiliki keterampilan untuk memberikan solusi nyata di lapangan.
+      </p>
+    </div>
+
+    <div class="vokasi-grid">
+      <div class="vokasi-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2025/07/foto1.jpg" alt="Pendidikan Vokasi Berkualitas" class="vokasi-card-img">
+        <div class="vokasi-card-body">
+          <h3 class="vokasi-card-title">Pendidikan Vokasi Berkualitas</h3>
+          <p class="vokasi-card-text">
+            Kurikulum terintegrasi dengan standar industri manufaktur global untuk menghasilkan tenaga ahli teknik yang profesional dan berkarakter unggul.
+          </p>
+        </div>
+      </div>
+
+      <div class="vokasi-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2025/07/foto2.jpg" alt="Production-Based Education" class="vokasi-card-img">
+        <div class="vokasi-card-body">
+          <h3 class="vokasi-card-title">Production-Based Education</h3>
+          <p class="vokasi-card-text">
+            Praktek langsung di workshop dan pabrik pengajaran (Teaching Factory) dengan pesanan industri nyata guna mengasah ketajaman teknis mahasiswa.
+          </p>
+        </div>
+      </div>
+
+      <div class="vokasi-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2025/07/foto3.jpg" alt="Fasilitas Modern & Terakreditasi" class="vokasi-card-img">
+        <div class="vokasi-card-body">
+          <h3 class="vokasi-card-title">Fasilitas Modern & Terakreditasi</h3>
+          <p class="vokasi-card-text">
+            Dilengkapi permesinan CNC mutakhir, laboratorium otomasi industri canggih, dan fasilitas pengecoran logam berstandar sertifikasi internasional.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 4 Jurusan, 15 Program Studi -->
+  <section class="section-departments">
+    <div class="dept-container">
+      <div class="section-header">
+        <h2 class="section-title"><span class="blue">4 Jurusan,</span> 15 Program Studi</h2>
+        <p class="section-desc">
+          Pilihan program diploma dan sarjana terapan yang dirancang khusus untuk memenuhi kebutuhan sektor industri presisi dan rekayasa manufaktur modern.
+        </p>
+      </div>
+
+      <div class="dept-grid">
+        <div class="dept-card">
+          <div class="dept-icon-box"><i class="fa-solid fa-gears"></i></div>
+          <h3 class="dept-title">Teknik Manufaktur</h3>
+          <ul class="dept-list">
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Pembuatan Peralatan & Perkakas Presisi</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Pemeliharaan Mesin</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Teknologi Rekayasa Manufaktur</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Manajemen Teknologi Rekayasa</li>
+          </ul>
+        </div>
+
+        <div class="dept-card">
+          <div class="dept-icon-box"><i class="fa-solid fa-compass-drafting"></i></div>
+          <h3 class="dept-title">Teknik Perancangan Manufaktur</h3>
+          <ul class="dept-list">
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Perancangan Perkakas Presisi</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Perancangan Mekanik</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Rekayasa Perancangan Mekanik</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Teknologi Rekayasa Perancangan</li>
+          </ul>
+        </div>
+
+        <div class="dept-card">
+          <div class="dept-icon-box"><i class="fa-solid fa-fire-burner"></i></div>
+          <h3 class="dept-title">Teknik Pengecoran Logam</h3>
+          <ul class="dept-list">
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Teknologi Pengecoran Logam</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Teknologi Rekayasa Material Maju</li>
+            <li><i class="fa-solid fa-chevron-right"></i> Laboratorium Foundry Modern</li>
+            <li><i class="fa-solid fa-chevron-right"></i> Pengujian Metalurgi Standar ISO</li>
+          </ul>
+        </div>
+
+        <div class="dept-card">
+          <div class="dept-icon-box"><i class="fa-solid fa-microchip"></i></div>
+          <h3 class="dept-title">Teknik Otomasi & Mekatronika</h3>
+          <ul class="dept-list">
+            <li><i class="fa-solid fa-chevron-right"></i> D3 - Mekatronika</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Teknologi Rekayasa Mekatronika</li>
+            <li><i class="fa-solid fa-chevron-right"></i> D4 - Teknologi Rekayasa Otomasi</li>
+            <li><i class="fa-solid fa-chevron-right"></i> Magister Terapan - Rekayasa Manufaktur</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section Berita Terbaru -->
+  <section class="section-news">
+    <div class="section-header">
+      <h2 class="section-title"><span class="blue">Berita</span> Terbaru</h2>
+      <p class="section-desc">Kabar terkini seputar inovasi teknologi terapan, riset kemitraan, dan prestasi mahasiswa Politeknik Manufaktur Bandung.</p>
+    </div>
+
+    <div class="news-grid">
+      <div class="news-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2026/11/WhatsApp-Image-2026-11-02-at-2.19.43-PM-900x375.jpeg" alt="Smart Farm Polman Bandung" class="news-card-img">
+        <div class="news-card-body">
+          <div>
+            <div class="news-date"><i class="fa-regular fa-calendar"></i> November 2026</div>
+            <a href="https://polman-bandung.ac.id/dorong-modernisasi-peternakan-polman-bandung-dan-fapet-unpad-kembangkan-smart-farm-living-lab/" target="_blank" class="news-title">
+              Dorong Modernisasi Peternakan, Polman Bandung dan Fapet Unpad Kembangkan Smart Farm
+            </a>
+          </div>
+          <a href="https://polman-bandung.ac.id/dorong-modernisasi-peternakan-polman-bandung-dan-fapet-unpad-kembangkan-smart-farm-living-lab/" target="_blank" class="news-link">
+            Selengkapnya <i class="fa-solid fa-arrow-right"></i>
+          </a>
+        </div>
+      </div>
+
+      <div class="news-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2026/11/WhatsApp-Image-2026-11-02-at-1.06.50-PM-900x375.jpeg" alt="Jejaring Global Polman Bandung" class="news-card-img">
+        <div class="news-card-body">
+          <div>
+            <div class="news-date"><i class="fa-regular fa-calendar"></i> Oktober 2026</div>
+            <a href="https://polman-bandung.ac.id/perluas-jejaring-global-polman-bandung-jajaki-peluang-kolaborasi-pendidikan-dan/" target="_blank" class="news-title">
+              Perluas Jejaring Global, Polman Bandung Jajaki Peluang Kolaborasi Pendidikan Internasional
+            </a>
+          </div>
+          <a href="https://polman-bandung.ac.id/perluas-jejaring-global-polman-bandung-jajaki-peluang-kolaborasi-pendidikan-dan/" target="_blank" class="news-link">
+            Selengkapnya <i class="fa-solid fa-arrow-right"></i>
+          </a>
+        </div>
+      </div>
+
+      <div class="news-card">
+        <img src="https://polman-bandung.ac.id/wp-content/uploads/2026/10/Dahana2-900x375.png" alt="Kerjasama Polman dan Dahana" class="news-card-img">
+        <div class="news-card-body">
+          <div>
+            <div class="news-date"><i class="fa-regular fa-calendar"></i> Oktober 2026</div>
+            <a href="https://polman-bandung.ac.id/pada-hut-ke-60-nya-dahana-perkuat-kerja-sama-pengembangan-teknologi-dan-manufaktur/" target="_blank" class="news-title">
+              Pada HUT Ke-60 Dahana Perkuat Kerja Sama Pengembangan Teknologi Manufaktur Bersama Polman
+            </a>
+          </div>
+          <a href="https://polman-bandung.ac.id/pada-hut-ke-60-nya-dahana-perkuat-kerja-sama-pengembangan-teknologi-dan-manufaktur/" target="_blank" class="news-link">
+            Selengkapnya <i class="fa-solid fa-arrow-right"></i>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer Resmi POLMAN Bandung -->
+  <footer class="footer-main">
+    <div class="footer-container">
+      <div class="footer-col">
+        <h4>Politeknik Manufaktur Bandung</h4>
+        <p>
+          Jl. Kanayakan No.21, Dago, Kecamatan Coblong, Kota Bandung, Jawa Barat 40135, Indonesia.
+        </p>
+        <p>
+          Pionir pendidikan politeknik di Indonesia yang menyelenggarakan pendidikan diploma, sarjana terapan, magister terapan, dan layanan industri manufaktur presisi.
+        </p>
+      </div>
+
+      <div class="footer-col">
+        <h4>Multi Kampus</h4>
+        <ul class="footer-links">
+          <li><a href="#">Kampus 1: Kanayakan, Dago</a></li>
+          <li><a href="#">Kampus 2: Dago Pojok, Bandung</a></li>
+          <li><a href="#">Kampus 3: PSDKU Majalengka</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Akses Cepat</h4>
+        <ul class="footer-links">
+          <li><a href="https://pmb.polman-bandung.ac.id/" target="_blank">Portal PMB Online</a></li>
+          <li><a href="https://polman-bandung.ac.id/program-pendidikan/" target="_blank">Program Studi</a></li>
+          <li><a href="https://jelajah.polman-bandung.ac.id/" target="_blank">Virtual Tour Jelajah</a></li>
+          <li><a href="#">Sistem Informasi Akademik</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Inklusivitas Digital</h4>
+        <p>
+          Halaman ini terintegrasi dengan teknologi <strong>diBISAlitas</strong> untuk penerjemahan bahasa isyarat BISINDO 3D ramah disabilitas rungu wicara.
+        </p>
+        <p style="color: var(--polman-gold); font-weight: 600;">
+          Representasi Karakter: Rian (Jas Almamater POLMAN Bandung)
+        </p>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <div>&copy; 2026 Politeknik Manufaktur Bandung — Hak Cipta Dilindungi Undang-Undang.</div>
+      <div>Kolaborasi Aksesibilitas Inklusif diBISAlitas 3D Rian POLMAN</div>
+    </div>
+  </footer>
+
+  <!-- Injeksi Skrip Widget diBISAlitas Sesuai Standar Universal -->
+  <script src="http://localhost:3000/widget.js" data-position="bottom-right" data-server="http://localhost:3000" defer></script>
+
+  <!-- Jembatan API & Aksesibilitas Keyboard di Level Host Website -->
+  <script>
+    document.addEventListener("keydown", function (e) {
+      const target = e.target;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+
+      if (!window.DiBISAWidget) return;
+
+      if (e.altKey && (e.key === "a" || e.key === "A")) {
+        e.preventDefault();
+        window.DiBISAWidget.toggle();
+        return;
+      }
+
+      if (e.key === "Escape") {
+        window.DiBISAWidget.close();
+        return;
+      }
+
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        if (window.DiBISAWidget.togglePlay) {
+          window.DiBISAWidget.togglePlay();
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "1") {
+        e.preventDefault();
+        window.DiBISAWidget.translate("Pionir Pendidikan Politeknik di Indonesia");
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        window.DiBISAWidget.translate("Selamat datang di Politeknik Manufaktur Bandung");
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        window.DiBISAWidget.translate("Aksesibilitas cerdas kemandirian tanpa batas");
+        return;
+      }
+
+      if (/^[a-zA-Z]$/.test(e.key)) {
+        e.preventDefault();
+        window.DiBISAWidget.translate(e.key.toUpperCase());
+        return;
+      }
+    });
+  </script>
+</body>
+</html>
+

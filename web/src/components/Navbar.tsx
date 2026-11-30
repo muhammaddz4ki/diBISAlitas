@@ -19,10 +19,14 @@ import {
   LayoutDashboard,
   Sparkles,
   Zap,
+  Download,
 } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { useTheme } from "@/lib/ThemeContext";
+import { useLanguage } from "@/lib/LanguageContext";
+import { usePWAInstall } from "@/hooks/usePWAInstall";
+import PWAInstallModal from "@/components/PWAInstallModal";
 
 export const FEATURES_LIST = [
   {
@@ -120,6 +124,9 @@ export default function Navbar() {
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const pathname = usePathname();
   const { highContrast } = useTheme();
+  const { language } = useLanguage();
+  const isEn = language === "en";
+  const { isInstalled, isIOS, showGuideModal, setShowGuideModal, triggerInstall } = usePWAInstall();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20);
@@ -142,9 +149,9 @@ export default function Navbar() {
           : "top-4 bg-transparent py-4 px-3 sm:px-5"
       }`}
     >
-      <div className="flex items-center justify-between w-full">
+      <div className="flex items-center justify-between gap-2 w-full">
         {/* Logo */}
-        <Link href="/" className="flex items-center gap-2.5 group z-10 notranslate" translate="no">
+        <Link href="/" className="flex items-center gap-2 group z-10 shrink-0 whitespace-nowrap notranslate" translate="no">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/logo/logo.png"
@@ -162,10 +169,10 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center p-1.5 gap-0.5">
+        <nav className="hidden lg:flex items-center p-1 gap-0.5 shrink-0">
           <Link
             href="/"
-            className={`relative px-4 py-2 rounded-xl text-sm transition-all duration-300 ${
+            className={`relative px-3 py-2 rounded-xl text-sm whitespace-nowrap shrink-0 transition-all duration-300 ${
               pathname === "/"
                 ? "text-[#2a9d8f] font-bold"
                 : "text-slate-600 dark:text-slate-300 font-medium hover:text-[#2a9d8f] dark:hover:text-[#4fd1c5] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
@@ -189,7 +196,7 @@ export default function Navbar() {
           >
             <Link
               href="/fitur"
-              className={`relative px-4 py-2 rounded-xl text-sm transition-all duration-300 flex items-center gap-1.5 ${
+              className={`relative px-3 py-2 rounded-xl text-sm whitespace-nowrap shrink-0 transition-all duration-300 flex items-center gap-1 ${
                 pathname.startsWith("/fitur")
                   ? "text-[#2a9d8f] font-bold"
                   : "text-slate-600 dark:text-slate-300 font-medium hover:text-[#2a9d8f] dark:hover:text-[#4fd1c5] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
@@ -278,7 +285,7 @@ export default function Navbar() {
           >
             <Link
               href="/demo"
-              className={`relative px-4 py-2 rounded-xl text-sm transition-all duration-300 flex items-center gap-1.5 ${
+              className={`relative px-3 py-2 rounded-xl text-sm whitespace-nowrap shrink-0 transition-all duration-300 flex items-center gap-1 ${
                 pathname === "/demo"
                   ? "text-[#2a9d8f] font-bold"
                   : "text-slate-600 dark:text-slate-300 font-medium hover:text-[#2a9d8f] dark:hover:text-[#4fd1c5] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
@@ -365,7 +372,7 @@ export default function Navbar() {
           {/* Menu Developer / API */}
           <Link
             href="/developer"
-            className={`relative px-4 py-2 rounded-xl text-sm transition-all duration-300 flex items-center gap-1.5 ${
+            className={`relative px-3 py-2 rounded-xl text-sm whitespace-nowrap shrink-0 transition-all duration-300 flex items-center gap-1 ${
               pathname.startsWith("/developer")
                 ? "text-[#2a9d8f] font-bold"
                 : "text-slate-600 dark:text-slate-300 font-medium hover:text-[#2a9d8f] dark:hover:text-[#4fd1c5] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
@@ -385,21 +392,31 @@ export default function Navbar() {
 
         </nav>
 
-        <div className="hidden lg:flex items-center gap-2.5">
+        <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 shrink-0">
           <LanguageSwitcher variant="pill" />
           <ThemeToggle />
+          <button
+            type="button"
+            onClick={triggerInstall}
+            className="px-3 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 text-[#1B9981] bg-[#1B9981]/10 border border-[#1B9981]/30 hover:bg-[#1B9981]/20 transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            {isInstalled
+              ? isEn ? "Installed" : "Terpasang"
+              : isEn ? "Install App" : "Pasang Aplikasi"}
+          </button>
           <Link
             href="/demo"
-            className="px-5 py-2.5 rounded-full text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1f1f1f] border border-slate-100 dark:border-white/5 shadow-[0_6px_15px_rgba(0,0,0,0.06)] dark:shadow-[0_6px_15px_rgba(0,0,0,0.3)] hover:shadow-[0_8px_25px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1f1f1f] border border-slate-100 dark:border-white/5 shadow-[0_6px_15px_rgba(0,0,0,0.06)] dark:shadow-[0_6px_15px_rgba(0,0,0,0.3)] hover:shadow-[0_8px_25px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-1.5"
           >
             Coba Demo Gratis
           </Link>
           <Link
             href="/app/login"
-            className="px-6 py-2.5 rounded-full bg-gradient-to-br from-[#2a9d8f] to-[#4fd1c5] text-white text-xs font-bold hover:shadow-[0_10px_30px_rgba(42,157,143,0.5)] hover:-translate-y-0.5 transition-all duration-300 shadow-[0_8px_20px_rgba(42,157,143,0.4)] flex items-center gap-1.5"
+            className="px-4 py-2 rounded-full bg-gradient-to-br from-[#2a9d8f] to-[#4fd1c5] text-white text-xs font-bold whitespace-nowrap shrink-0 hover:shadow-[0_10px_30px_rgba(42,157,143,0.5)] hover:-translate-y-0.5 transition-all duration-300 shadow-[0_8px_20px_rgba(42,157,143,0.4)] flex items-center gap-1.5"
           >
             Masuk / Daftar
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </Link>
         </div>
 
@@ -529,6 +546,19 @@ export default function Navbar() {
                 >
                   Tonton Video Demo
                 </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    triggerInstall();
+                  }}
+                  className="w-full py-3 rounded-2xl border border-[#1B9981]/40 bg-[#1B9981]/10 text-[#1B9981] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {isInstalled
+                    ? isEn ? "App Installed" : "Aplikasi Terpasang"
+                    : isEn ? "Install App (PWA)" : "Pasang Aplikasi (PWA)"}
+                </button>
                 <Link
                   href="/app/login"
                   className="block w-full py-3.5 text-center bg-gradient-to-br from-[#2a9d8f] to-[#4fd1c5] text-white font-bold rounded-2xl text-sm shadow-[0_8px_20px_rgba(42,157,143,0.3)]"
@@ -540,6 +570,12 @@ export default function Navbar() {
           </motion.div>
         )}
       </AnimatePresence>
+      <PWAInstallModal
+        isOpen={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+        isInstalled={isInstalled}
+        isIOS={isIOS}
+      />
     </header>
   );
 }

@@ -1,4 +1,8 @@
 import { BisindoItem } from "@/lib/types";
+import {
+  lookupBisindoEntry,
+  translateTextToBisindoQueue,
+} from "./bisindoDictionary";
 
 export type SignTokenType = "gesture" | "fingerspelling" | "pause";
 
@@ -338,31 +342,9 @@ function cleanWord(str: string): string {
 }
 
 /**
- * Fallback Pose Selector untuk kata-kata umum lainnya agar Rian SELALU tampil dalam 3D
- * Memilih pose 3D Rian secara variatif dan harmonis berdasarkan hash kata.
- */
-function getFallback3dPose(word: string): { poseKey: string; label: string; description: string } {
-  const poses = [
-    { poseKey: "bisa", label: word, description: `Peragaan isyarat 3D untuk kata "${word}"` },
-    { poseKey: "salam", label: word, description: `Peragaan isyarat 3D untuk kata "${word}"` },
-    { poseKey: "ya", label: word, description: `Peragaan isyarat 3D untuk kata "${word}"` },
-    { poseKey: "halo", label: word, description: `Peragaan isyarat 3D untuk kata "${word}"` },
-    { poseKey: "tolong", label: word, description: `Peragaan isyarat 3D untuk kata "${word}"` },
-  ];
-
-  let hash = 0;
-  for (let i = 0; i < word.length; i++) {
-    hash = (hash << 5) - hash + word.charCodeAt(i);
-    hash |= 0;
-  }
-  const index = Math.abs(hash) % poses.length;
-  return poses[index];
-}
-
-/**
  * TEXT-TO-SIGN TOKENIZER ENGINE
- * Mengubah kalimat menjadi rangkaian gerakan 3D Rian POLMAN tanpa menggunakan emotikon
- * dan tanpa beralih ke animasi kartun 2D.
+ * Mengubah kalimat menjadi rangkaian gerakan Kamus Penuh BISINDO 3D Rian POLMAN
+ * dan Auto-Fingerspelling A-Z untuk kata OOV (tanpa fallback pose generik).
  */
 export function parseTextToSignQueue(
   text: string,
@@ -389,6 +371,7 @@ export function parseTextToSignQueue(
     // 0. Mode Abjad Tunggal / Live Fingerspelling (A-Z)
     if (cleaned.length === 1 && /^[a-z]$/i.test(cleaned)) {
       const letterUpper = cleaned.toUpperCase();
+      const entry = lookupBisindoEntry(letterUpper);
       queue.push({
         id: `token-${tokenCounter++}`,
         rawText: letterUpper,
@@ -397,14 +380,16 @@ export function parseTextToSignQueue(
         poseKey: letterUpper,
         assetUrl: "/avatars/rian_neutral.jpg",
         animationFrames: ["/avatars/rian_neutral.jpg"],
-        durationMs: 950,
-        description: `Peragaan abjad jari BISINDO untuk huruf ${letterUpper}`,
+        durationMs: 420,
+        letterIndex: 0,
+        totalLetters: 1,
+        description: entry?.description || `Peragaan abjad jari BISINDO untuk huruf ${letterUpper}`,
       });
       i++;
       continue;
     }
 
-    // 1. Greedy Multi-Word Matching: Periksa frasa dari 5 kata hingga 2 kata
+    // 1. Greedy Multi-Word Matching untuk frasa kamus majemuk
     let matchedPhrase: PhraseMapping | undefined;
     let matchedWordCount = 0;
 
@@ -420,18 +405,36 @@ export function parseTextToSignQueue(
     }
 
     if (matchedPhrase) {
-      const frames = RIAN_GESTURE_FRAMES[matchedPhrase.poseKey] || RIAN_GESTURE_FRAMES.salam;
-      queue.push({
-        id: `token-${tokenCounter++}`,
-        rawText: matchedPhrase.label,
-        displayWord: matchedPhrase.label,
-        type: "gesture",
-        poseKey: matchedPhrase.poseKey,
-        assetUrl: frames[0],
-        animationFrames: frames,
-        durationMs: 1400,
-        description: matchedPhrase.description,
-      });
+      const bisindoTokens = translateTextToBisindoQueue(matchedPhrase.phrase);
+      if (bisindoTokens.length > 0 && !bisindoTokens.some((t) => t.isFingerspelling)) {
+        bisindoTokens.forEach((bt) => {
+          const frames = RIAN_GESTURE_FRAMES[bt.key] || RIAN_GESTURE_FRAMES.salam;
+          queue.push({
+            id: `token-${tokenCounter++}`,
+            rawText: bt.sourceWord,
+            displayWord: bt.label,
+            type: "gesture",
+            poseKey: bt.key,
+            assetUrl: frames[0],
+            animationFrames: frames,
+            durationMs: bt.durationMs,
+            description: matchedPhrase?.description || bt.label,
+          });
+        });
+      } else {
+        const frames = RIAN_GESTURE_FRAMES[matchedPhrase.poseKey] || RIAN_GESTURE_FRAMES.salam;
+        queue.push({
+          id: `token-${tokenCounter++}`,
+          rawText: matchedPhrase.label,
+          displayWord: matchedPhrase.label,
+          type: "gesture",
+          poseKey: matchedPhrase.poseKey,
+          assetUrl: frames[0],
+          animationFrames: frames,
+          durationMs: 1200,
+          description: matchedPhrase.description,
+        });
+      }
       i += matchedWordCount;
       continue;
     }
@@ -447,54 +450,50 @@ export function parseTextToSignQueue(
       queue.push({
         id: `token-${tokenCounter++}`,
         rawText: matchedCustom.word,
-        displayWord: matchedCustom.word,
+        displayWord: matchedCustom.word.toUpperCase(),
         type: "gesture",
         poseKey,
         assetUrl: frames[0],
         animationFrames: frames,
-        durationMs: 1350,
+        durationMs: 1200,
         description: matchedCustom.description || `Peragaan 3D untuk ${matchedCustom.word}`,
       });
       i++;
       continue;
     }
 
-    // 3. Cek di kamus semantik kata tunggal
-    const matchedSemantic = SEMANTIC_MAPPINGS.find((m) =>
-      m.keywords.some((k) => cleaned === k || (cleaned.length > 3 && (cleaned.startsWith(k) || cleaned.endsWith(k))))
-    );
-
-    if (matchedSemantic) {
-      const frames = RIAN_GESTURE_FRAMES[matchedSemantic.poseKey] || RIAN_GESTURE_FRAMES.salam;
-      queue.push({
-        id: `token-${tokenCounter++}`,
-        rawText: rawWord,
-        displayWord: matchedSemantic.label,
-        type: "gesture",
-        poseKey: matchedSemantic.poseKey,
-        assetUrl: frames[0],
-        animationFrames: frames,
-        durationMs: 1300,
-        description: matchedSemantic.description,
-      });
-      i++;
-      continue;
-    }
-
-    // 4. Fallback kata umum: Gunakan 3D Rian POLMAN pose yang dinamis dan ekspresif
-    // (Seluruh peragaan 100% konsisten menggunakan 3D Avatar Rian POLMAN)
-    const fallback = getFallback3dPose(cleaned);
-    const frames = RIAN_GESTURE_FRAMES[fallback.poseKey] || RIAN_GESTURE_FRAMES.salam;
-    queue.push({
-      id: `token-${tokenCounter++}`,
-      rawText: rawWord,
-      displayWord: rawWord,
-      type: "gesture",
-      poseKey: fallback.poseKey,
-      assetUrl: frames[0],
-      animationFrames: frames,
-      durationMs: 1200,
-      description: fallback.description,
+    // 3. Resolusi via Kamus Penuh BISINDO + Indonesian Stemmer + Synonym + Auto-Fingerspelling OOV
+    const bisindoTokens = translateTextToBisindoQueue(rawWord);
+    bisindoTokens.forEach((bt) => {
+      if (bt.isFingerspelling) {
+        queue.push({
+          id: `token-${tokenCounter++}`,
+          rawText: bt.key,
+          displayWord: bt.sourceWord,
+          type: "fingerspelling",
+          poseKey: bt.key,
+          assetUrl: "/avatars/rian_neutral.jpg",
+          animationFrames: ["/avatars/rian_neutral.jpg"],
+          durationMs: bt.durationMs,
+          letterIndex: bt.letterIndex,
+          totalLetters: bt.totalLetters,
+          description: `Ejaan jari BISINDO: ${bt.captionText}`,
+        });
+      } else {
+        const entry = lookupBisindoEntry(bt.key);
+        const frames = RIAN_GESTURE_FRAMES[bt.key] || RIAN_GESTURE_FRAMES.salam;
+        queue.push({
+          id: `token-${tokenCounter++}`,
+          rawText: rawWord,
+          displayWord: bt.label,
+          type: "gesture",
+          poseKey: bt.key,
+          assetUrl: frames[0],
+          animationFrames: frames,
+          durationMs: bt.durationMs,
+          description: entry?.description || `Peragaan BISINDO untuk ${bt.label}`,
+        });
+      }
     });
 
     i++;
@@ -516,4 +515,176 @@ export function parseTextToSignQueue(
   }
 
   return queue;
+}
+
+export type BisindoSentenceType = "statement" | "question" | "urgent";
+export type BisindoGlossSource = "ollama" | "local";
+
+export interface ResolvedBisindoSequence {
+  tokens: SignToken[];
+  sentenceType: BisindoSentenceType;
+  source: BisindoGlossSource;
+}
+
+const CLIENT_GLOSS_CACHE = new Map<string, ResolvedBisindoSequence>();
+
+/**
+ * Mengonversi array glossTokens (hasil Ollama Cloud) menjadi SignToken[] siap putar.
+ */
+function buildTokensFromGloss(
+  glossTokens: string[],
+  customItems: BisindoItem[] = []
+): SignToken[] {
+  const queue: SignToken[] = [];
+  let tokenCounter = 0;
+
+  for (const rawTok of glossTokens) {
+    const cleaned = cleanWord(rawTok).toLowerCase();
+    if (!cleaned) continue;
+
+    const customHit = customItems.find(
+      (item) => item.word.toLowerCase() === cleaned || item.id.toLowerCase() === cleaned
+    );
+    if (customHit) {
+      const poseKey = customHit.poseKey || "salam";
+      const frames = RIAN_GESTURE_FRAMES[poseKey] || RIAN_GESTURE_FRAMES.salam;
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: customHit.word,
+        displayWord: customHit.word.toUpperCase(),
+        type: "gesture",
+        poseKey,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: 1150,
+        description: customHit.description || `Peragaan 3D untuk ${customHit.word}`,
+      });
+      continue;
+    }
+
+    const bisindoTokens = translateTextToBisindoQueue(rawTok);
+    bisindoTokens.forEach((bt) => {
+      if (bt.isFingerspelling) {
+        queue.push({
+          id: `token-${tokenCounter++}`,
+          rawText: bt.key,
+          displayWord: bt.sourceWord,
+          type: "fingerspelling",
+          poseKey: bt.key,
+          assetUrl: "/avatars/rian_neutral.jpg",
+          animationFrames: ["/avatars/rian_neutral.jpg"],
+          durationMs: bt.durationMs,
+          letterIndex: bt.letterIndex,
+          totalLetters: bt.totalLetters,
+          description: `Ejaan jari BISINDO: ${bt.captionText}`,
+        });
+      } else {
+        const entry = lookupBisindoEntry(bt.key);
+        const frames = RIAN_GESTURE_FRAMES[bt.key] || RIAN_GESTURE_FRAMES.salam;
+        queue.push({
+          id: `token-${tokenCounter++}`,
+          rawText: rawTok,
+          displayWord: bt.label,
+          type: "gesture",
+          poseKey: bt.key,
+          assetUrl: frames[0],
+          animationFrames: frames,
+          durationMs: bt.durationMs,
+          description: entry?.description || `Peragaan BISINDO untuk ${bt.label}`,
+        });
+      }
+    });
+  }
+
+  if (queue.length > 0) {
+    queue.push({
+      id: `token-neutral-${tokenCounter++}`,
+      rawText: "Posisi Siap",
+      displayWord: "",
+      type: "pause",
+      poseKey: "neutral",
+      assetUrl: "/avatars/rian_neutral.jpg",
+      animationFrames: ["/avatars/rian_neutral.jpg"],
+      durationMs: 650,
+      description: "Posisi istirahat netral",
+    });
+  }
+
+  return queue;
+}
+
+/**
+ * Resolver Hybrid Ollama Cloud + Fallback Lokal Otomatis (Offline-First).
+ * - Jika offline atau hanya 1 kata yang ada di kamus: langsung lokal (0ms).
+ * - Untuk kalimat > 1 kata: panggil /api/bisindo-gloss dengan AbortSignal & cache client.
+ */
+export async function resolveBisindoSequenceAsync(
+  text: string,
+  signal?: AbortSignal,
+  customItems: BisindoItem[] = []
+): Promise<ResolvedBisindoSequence> {
+  const trimmed = (text || "").trim();
+  if (!trimmed) {
+    return { tokens: [], sentenceType: "statement", source: "local" };
+  }
+
+  const cacheKey = trimmed.toLowerCase().replace(/\s+/g, " ");
+  const cached = CLIENT_GLOSS_CACHE.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+  // 1 kata yang ada di kamus atau saat offline -> langsung pakai tokenizer lokal
+  if (isOffline || (words.length === 1 && lookupBisindoEntry(cleanWord(words[0])) !== null)) {
+    const localTokens = parseTextToSignQueue(trimmed, customItems);
+    const localResult: ResolvedBisindoSequence = {
+      tokens: localTokens,
+      sentenceType: trimmed.includes("?") ? "question" : "statement",
+      source: "local",
+    };
+    return localResult;
+  }
+
+  try {
+    const res = await fetch("/api/bisindo-gloss", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: trimmed }),
+      signal,
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (!data?.fallback && Array.isArray(data?.glossTokens) && data.glossTokens.length > 0) {
+        const glossedTokens = buildTokensFromGloss(data.glossTokens, customItems);
+        if (glossedTokens.length > 0) {
+          const sentenceType: BisindoSentenceType =
+            data.sentenceType === "question" ||
+            data.sentenceType === "urgent" ||
+            data.sentenceType === "statement"
+              ? data.sentenceType
+              : "statement";
+          const resolved: ResolvedBisindoSequence = {
+            tokens: glossedTokens,
+            sentenceType,
+            source: "ollama",
+          };
+          CLIENT_GLOSS_CACHE.set(cacheKey, resolved);
+          return resolved;
+        }
+      }
+    }
+  } catch {
+    // Abaikan error jaringan atau AbortError dan lanjut ke fallback lokal
+  }
+
+  const fallbackTokens = parseTextToSignQueue(trimmed, customItems);
+  return {
+    tokens: fallbackTokens,
+    sentenceType: trimmed.includes("?") ? "question" : "statement",
+    source: "local",
+  };
 }

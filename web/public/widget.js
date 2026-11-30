@@ -212,33 +212,38 @@
 
     /* Floating Selection Pill Helper */
     .dibisa-selection-pill {
-      position: absolute;
-      background: #0f172a;
+      position: fixed;
+      background: #000080;
       color: #ffffff;
-      padding: 6px 12px;
+      padding: 8px 16px;
       border-radius: 9999px;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+      box-shadow: 0 10px 25px rgba(0, 0, 128, 0.4), 0 4px 10px rgba(0, 0, 0, 0.2);
       display: none;
       align-items: center;
-      gap: 6px;
-      z-index: 2147483645;
+      gap: 8px;
+      z-index: 2147483647;
       transform: translate(-50%, -100%);
-      transition: transform 0.15s ease, opacity 0.15s ease;
-      border: 1px solid rgba(255, 255, 255, 0.15);
+      transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.2s;
+      border: 1.5px solid rgba(255, 255, 255, 0.9);
       user-select: none;
+      white-space: nowrap;
+      pointer-events: auto;
     }
 
     .dibisa-selection-pill:hover {
-      background: ${CONFIG.primaryColor};
-      transform: translate(-50%, -108%);
+      background: #013880;
+      transform: translate(-50%, -108%) scale(1.04);
+      box-shadow: 0 14px 30px rgba(0, 0, 128, 0.5);
     }
 
     .dibisa-selection-pill svg {
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
+      stroke: #ffffff;
+      flex-shrink: 0;
     }
   `;
   shadow.appendChild(style);
@@ -284,13 +289,13 @@
   const selectionPill = document.createElement("div");
   selectionPill.className = "dibisa-selection-pill";
   selectionPill.innerHTML = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"></path>
       <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2"></path>
       <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"></path>
       <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
     </svg>
-    <span>Peragakan Isyarat 3D</span>
+    <span>Terjemahkan dengan Rian (3D)</span>
   `;
 
   shadow.appendChild(fab);
@@ -322,7 +327,11 @@
         state.isIframeReady = true;
         emitEvent("ready");
         if (state.queuedText) {
-          postToIframe({ type: "PLAY_SIGN", text: state.queuedText });
+          postToIframe({
+            type: "DIBISA_TRANSLATE",
+            action: "translate",
+            text: state.queuedText,
+          });
           state.queuedText = "";
         }
         break;
@@ -381,55 +390,101 @@
   // 7. Terjemahkan Teks ke Isyarat Secara Programmatic
   function translateText(text) {
     if (!text || !text.trim()) return;
+    const cleanText = text.trim();
     openWidget();
 
+    const payload = {
+      type: "DIBISA_TRANSLATE",
+      action: "translate",
+      text: cleanText,
+    };
+
     if (state.isIframeReady) {
-      postToIframe({ type: "PLAY_SIGN", text: text.trim() });
+      postToIframe(payload);
     } else {
-      state.queuedText = text.trim();
+      state.queuedText = cleanText;
     }
   }
 
-  // 8. Seleksi Teks Otomatis di Host Website
+  // 8. Seleksi Teks Otomatis di Host Website (Text Selection Helper)
   if (CONFIG.selectionHelper) {
     let currentSelectedText = "";
 
-    document.addEventListener("mouseup", function (e) {
-      // Abaikan jika klik terjadi di dalam widget
-      if (hostElement.contains(e.target)) return;
-
+    function checkTextSelection() {
       setTimeout(function () {
         const selection = window.getSelection();
         const text = selection ? selection.toString().trim() : "";
 
-        if (text && text.length > 1 && text.length < 150) {
+        if (text && text.length > 0) {
           currentSelectedText = text;
-          const range = selection.getRangeAt(0);
-          const rect = range.getBoundingClientRect();
+          try {
+            const range = selection.getRangeAt(0);
+            const rect = range.getBoundingClientRect();
 
-          selectionPill.style.display = "flex";
-          selectionPill.style.left = `${rect.left + rect.width / 2 + window.scrollX}px`;
-          selectionPill.style.top = `${rect.top + window.scrollY - 8}px`;
-        } else {
-          selectionPill.style.display = "none";
-          currentSelectedText = "";
+            if (rect && (rect.width > 0 || rect.height > 0)) {
+              selectionPill.style.display = "inline-flex";
+
+              // Posisi horizontal: tengah seleksi, dipastikan tidak keluar viewport
+              const centerX = Math.max(120, Math.min(window.innerWidth - 120, rect.left + rect.width / 2));
+              selectionPill.style.left = `${centerX}px`;
+
+              // Posisi vertikal: jika cukup ruang di atas (tidak terhalang navbar), taruh di atas; jika tidak, taruh di bawah
+              if (rect.top > 80) {
+                selectionPill.style.top = `${rect.top - 10}px`;
+                selectionPill.style.transform = "translate(-50%, -100%)";
+              } else {
+                selectionPill.style.top = `${rect.bottom + 10}px`;
+                selectionPill.style.transform = "translate(-50%, 0)";
+              }
+              return;
+            }
+          } catch (err) {
+            // Abaikan error range
+          }
         }
+
+        selectionPill.style.display = "none";
+        currentSelectedText = "";
       }, 50);
+    }
+
+    document.addEventListener("mouseup", function (e) {
+      if (hostElement.contains(e.target)) return;
+      checkTextSelection();
     });
 
+    document.addEventListener("touchend", function (e) {
+      if (hostElement.contains(e.target)) return;
+      checkTextSelection();
+    });
+
+    // Mencegah mousedown menghilangkan seleksi sebelum tombol diklik
     selectionPill.addEventListener("mousedown", function (e) {
       e.preventDefault();
       e.stopPropagation();
+    });
+
+    // Klik tombol popover seleksi teks
+    selectionPill.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
       if (currentSelectedText) {
+        openWidget();
         translateText(currentSelectedText);
         selectionPill.style.display = "none";
       }
     });
 
-    document.addEventListener("selectionchange", function () {
-      const selection = window.getSelection();
-      if (!selection || !selection.toString().trim()) {
-        selectionPill.style.display = "none";
+    // Sembunyikan saat klik di luar area seleksi
+    document.addEventListener("mousedown", function (e) {
+      if (!hostElement.contains(e.target)) {
+        setTimeout(function () {
+          const selection = window.getSelection();
+          if (!selection || !selection.toString().trim()) {
+            selectionPill.style.display = "none";
+            currentSelectedText = "";
+          }
+        }, 100);
       }
     });
   }

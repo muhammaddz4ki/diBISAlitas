@@ -31,26 +31,47 @@ export function BisindoCameraDetector({
   // Menyuntikkan custom hook useCamera untuk siklus hidup aliran media
   const { isCameraReady, cameraError, toggleCamera, facingMode } = useBisindoCamera(videoRef, canvasRef);
 
-  // Efek Siklus Inferensi Frame-by-Frame
+  // Efek Siklus Inferensi Frame-by-Frame dengan Throttling Adaptif (Mobile/Desktop)
   useEffect(() => {
     if (isModelLoading || !isCameraReady || cameraError || error) return;
 
-    const loop = async () => {
-      if (videoRef.current && canvasRef.current) {
-        const ctx = canvasRef.current.getContext("2d", { willReadFrequently: true });
-        if (ctx) {
-          await detectFrame(videoRef.current, ctx, facingMode === "user");
+    let isCancelled = false;
+    let isInferring = false;
+    let lastInferTime = 0;
+    const isMobile =
+      typeof window !== "undefined" &&
+      (window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent));
+    // Batasi interval inferensi (~10fps di mobile, ~15fps di desktop) untuk mencegah thermal throttling & frame drop 3D
+    const minIntervalMs = isMobile ? 100 : 66;
+
+    const loop = async (now: number) => {
+      if (isCancelled) return;
+      if (!isInferring && now - lastInferTime >= minIntervalMs) {
+        if (videoRef.current && canvasRef.current && videoRef.current.readyState >= 2) {
+          const ctx = canvasRef.current.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            isInferring = true;
+            lastInferTime = now;
+            try {
+              await detectFrame(videoRef.current, ctx, facingMode === "user");
+            } finally {
+              isInferring = false;
+            }
+          }
         }
       }
-      requestRef.current = requestAnimationFrame(loop);
+      if (!isCancelled) {
+        requestRef.current = requestAnimationFrame(loop);
+      }
     };
 
     requestRef.current = requestAnimationFrame(loop);
 
     return () => {
+      isCancelled = true;
       cancelAnimationFrame(requestRef.current);
     };
-  }, [isModelLoading, isCameraReady, detectFrame, cameraError, error]);
+  }, [isModelLoading, isCameraReady, detectFrame, cameraError, error, facingMode]);
 
   // Efek Menggambar Bounding Box (mendukung multi-detection)
   useEffect(() => {

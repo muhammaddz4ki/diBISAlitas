@@ -57,10 +57,19 @@ export default function EmbedRianPage() {
   const handlePlaySentence = useCallback(
     (textToPlay: string) => {
       if (!textToPlay || !textToPlay.trim()) return;
-      sequencePlayer.loadSentence(textToPlay.trim());
+      const cleanText = textToPlay.trim();
+      setInputText(cleanText);
+
+      // Hentikan peragaan yang sedang berjalan seketika
+      sequencePlayer.stop();
+
+      // Muat kalimat baru ke pipeline penerjemah (textToSignEngine)
+      sequencePlayer.loadSentence(cleanText);
+
+      // Jalankan pemutaran urutan pose tulang Rian langsung dari kata pertama
       setTimeout(() => {
         sequencePlayer.play();
-      }, 80);
+      }, 40);
     },
     [sequencePlayer]
   );
@@ -129,15 +138,24 @@ export default function EmbedRianPage() {
 
       if (!data || typeof data !== "object") return;
 
-      switch (data.type) {
-        case "PLAY_SIGN":
-        case "TRANSLATE_TEXT":
-        case "SET_TEXT":
-          if (data.text) {
-            handlePlaySentence(String(data.text));
-          }
-          break;
+      const msgType = data.type || data.action;
+      const textToTranslate = data.text || data.sentence || data.payload || data.q;
 
+      // 1. Tangani event DIBISA_TRANSLATE, action: 'translate', PLAY_SIGN, TRANSLATE_TEXT, SET_TEXT
+      if (
+        msgType === "DIBISA_TRANSLATE" ||
+        msgType === "translate" ||
+        msgType === "PLAY_SIGN" ||
+        msgType === "TRANSLATE_TEXT" ||
+        msgType === "SET_TEXT"
+      ) {
+        if (textToTranslate) {
+          handlePlaySentence(String(textToTranslate));
+        }
+        return;
+      }
+
+      switch (msgType) {
         case "PAUSE_SIGN":
           sequencePlayer.pause();
           break;
@@ -275,9 +293,16 @@ export default function EmbedRianPage() {
         </button>
 
         {/* Lencana Identitas Karakter: Rian POLMAN */}
-        <div className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[11px] font-bold text-slate-700 flex items-center gap-1.5 border border-white/80">
-          <span className="w-2 h-2 rounded-full bg-[#1B9981] animate-pulse" />
-          <span>Rian (POLMAN)</span>
+        <div className="flex items-center gap-1.5">
+          {sequencePlayer.tokens.length > 0 && (
+            <span className="px-2 py-1 rounded-full bg-white/90 backdrop-blur-md shadow-xs text-[10px] font-bold text-[#1B9981] border border-white/80">
+              {sequencePlayer.glossSource === "ollama" ? "Gloss AI" : "Lokal"}
+            </span>
+          )}
+          <div className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[11px] font-bold text-slate-700 flex items-center gap-1.5 border border-white/80">
+            <span className="w-2 h-2 rounded-full bg-[#1B9981] animate-pulse" />
+            <span>Rian (POLMAN)</span>
+          </div>
         </div>
       </div>
 
@@ -288,8 +313,9 @@ export default function EmbedRianPage() {
           currentSign={
             sequencePlayer.tokens.length > 0 && sequencePlayer.currentToken
               ? sequencePlayer.currentToken.poseKey || sequencePlayer.currentToken.displayWord || sequencePlayer.currentToken.rawText
-              : "salam"
+              : "neutral"
           }
+          sentenceType={sequencePlayer.sentenceType}
           speed={speed}
           avatarModel="rian"
           activeFrameUrl={
@@ -314,14 +340,38 @@ export default function EmbedRianPage() {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[270px] text-center notranslate" translate="no"
         >
-          <span className="truncate">
-            {sequencePlayer.tokens.length > 0
-              ? sequencePlayer.isFinished
-                ? `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
-                : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord
-                ? sequencePlayer.currentToken.displayWord
-                : sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
-              : "Siap Menerjemahkan"}
+          <span className="truncate flex items-center gap-1">
+            {sequencePlayer.tokens.length > 0 ? (
+              sequencePlayer.isFinished ? (
+                `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
+              ) : sequencePlayer.currentToken?.type === "fingerspelling" &&
+                (sequencePlayer.currentToken.totalLetters ?? 0) > 1 ? (
+                <>
+                  <span className="text-[10px] uppercase text-slate-400 mr-1">Eja:</span>
+                  {sequencePlayer.currentToken.displayWord
+                    .toUpperCase()
+                    .split("")
+                    .map((ch, idx) => (
+                      <span
+                        key={`${ch}-${idx}`}
+                        className={
+                          idx === sequencePlayer.currentToken?.letterIndex
+                            ? "text-[#1B9981] font-black underline underline-offset-2"
+                            : "text-slate-400 font-medium"
+                        }
+                      >
+                        {ch}
+                      </span>
+                    ))}
+                </>
+              ) : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord ? (
+                sequencePlayer.currentToken.displayWord
+              ) : (
+                sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
+              )
+            ) : (
+              "Siap Menerjemahkan"
+            )}
           </span>
         </motion.div>
 
@@ -362,7 +412,7 @@ export default function EmbedRianPage() {
               } else if (inputText.trim()) {
                 handlePlaySentence(inputText.trim());
               } else {
-                handlePlaySentence("Halo terima kasih");
+                handlePlaySentence("Pionir Pendidikan Politeknik di Indonesia");
               }
             }}
             className="w-10 h-10 rounded-full bg-[#1B9981] hover:bg-[#157a67] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 cursor-pointer"

@@ -567,7 +567,12 @@ export default function FloatingAccessibility() {
             </button>
 
             {/* Top Right Character Badge - 100% Eksklusif Rian POLMAN 3D (Tanpa Emotikon) */}
-            <div className="absolute top-4 right-4 z-40 flex items-center">
+            <div className="absolute top-4 right-4 z-40 flex items-center gap-1.5">
+              {sequencePlayer.tokens.length > 0 && (
+                <span className="px-2 py-1 rounded-full bg-white/90 backdrop-blur-md shadow-xs text-[10px] font-bold text-[#1B9981] border border-white/80">
+                  {sequencePlayer.glossSource === "ollama" ? "Gloss AI" : "Lokal"}
+                </span>
+              )}
               <div className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[11px] font-bold text-slate-700 flex items-center gap-1.5 border border-white/80">
                 <span className="w-2 h-2 rounded-full bg-[#1B9981] animate-pulse" />
                 <span>Rian (POLMAN)</span>
@@ -583,6 +588,7 @@ export default function FloatingAccessibility() {
                     ? sequencePlayer.currentToken.poseKey || sequencePlayer.currentToken.displayWord || sequencePlayer.currentToken.rawText
                     : bisindoSign
                 }
+                sentenceType={sequencePlayer.sentenceType}
                 speed={bisindoSpeed}
                 avatarModel={avatarModel}
                 jacketColor={jacketColor}
@@ -609,16 +615,40 @@ export default function FloatingAccessibility() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[270px] text-center notranslate" translate="no"
               >
-                <span className="truncate">
-                  {sequencePlayer.tokens.length > 0
-                    ? sequencePlayer.isFinished
-                      ? `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
-                      : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord
-                      ? sequencePlayer.currentToken.displayWord
-                      : sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
-                    : SIGN_LABELS[bisindoSign]?.label ||
-                      dbVocab.find((v) => v.id === bisindoSign)?.word ||
-                      bisindoSign}
+                <span className="truncate flex items-center gap-1">
+                  {sequencePlayer.tokens.length > 0 ? (
+                    sequencePlayer.isFinished ? (
+                      `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
+                    ) : sequencePlayer.currentToken?.type === "fingerspelling" &&
+                      (sequencePlayer.currentToken.totalLetters ?? 0) > 1 ? (
+                      <>
+                        <span className="text-[10px] uppercase text-slate-400 mr-1">Eja:</span>
+                        {sequencePlayer.currentToken.displayWord
+                          .toUpperCase()
+                          .split("")
+                          .map((ch, idx) => (
+                            <span
+                              key={`${ch}-${idx}`}
+                              className={
+                                idx === sequencePlayer.currentToken?.letterIndex
+                                  ? "text-[#1B9981] font-black underline underline-offset-2"
+                                  : "text-slate-400 font-medium"
+                              }
+                            >
+                              {ch}
+                            </span>
+                          ))}
+                      </>
+                    ) : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord ? (
+                      sequencePlayer.currentToken.displayWord
+                    ) : (
+                      sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
+                    )
+                  ) : (
+                    SIGN_LABELS[bisindoSign]?.label ||
+                    dbVocab.find((v) => v.id === bisindoSign)?.word ||
+                    bisindoSign
+                  )}
                 </span>
               </motion.div>
 

@@ -1,7 +1,13 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { SignToken, parseTextToSignQueue } from "@/utils/textToSignEngine";
+import {
+  SignToken,
+  parseTextToSignQueue,
+  resolveBisindoSequenceAsync,
+  BisindoSentenceType,
+  BisindoGlossSource,
+} from "@/utils/textToSignEngine";
 import { BisindoItem } from "@/lib/types";
 
 interface UseSignSequencePlayerOptions {
@@ -23,6 +29,8 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
   const [isFinished, setIsFinished] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(defaultSpeed);
   const [enableTTS, setEnableTTS] = useState<boolean>(initialTTS);
+  const [sentenceType, setSentenceType] = useState<BisindoSentenceType>("statement");
+  const [glossSource, setGlossSource] = useState<BisindoGlossSource>("local");
 
   // Refs untuk sinkronisasi timer tanpa stale closures
   const tokensRef = useRef<SignToken[]>([]);
@@ -34,6 +42,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
 
   const tokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const spokenWordsRef = useRef<Set<string>>(new Set());
 
   // Sinkronisasi refs
@@ -155,25 +164,61 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     }, effectiveDuration);
   }, [clearTimers, speakText]);
 
-  // Memuat kalimat baru ke dalam antrean
+  // Memuat kalimat baru ke dalam antrean (Instan lokal + upgrade async via Ollama Cloud Glossing)
   const loadSentence = useCallback((newSentence: string) => {
     clearTimers();
     spokenWordsRef.current.clear();
 
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
     const parsedTokens = parseTextToSignQueue(newSentence, customDictionary);
+    tokensRef.current = parsedTokens;
     setSentence(newSentence);
     setTokens(parsedTokens);
     setCurrentIndex(0);
     setActiveFrameIndex(0);
     setIsFinished(false);
     setIsPaused(false);
+    setSentenceType(newSentence.includes("?") ? "question" : "statement");
+    setGlossSource("local");
 
     if (parsedTokens.length > 0) {
       setActiveFrameUrl(parsedTokens[0].assetUrl);
     } else {
       setActiveFrameUrl("/avatars/rian_neutral.jpg");
     }
-  }, [clearTimers, customDictionary]);
+
+    const words = newSentence.trim().split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      resolveBisindoSequenceAsync(newSentence, controller.signal, customDictionary)
+        .then((resolved) => {
+          if (controller.signal.aborted) return;
+          setSentenceType(resolved.sentenceType);
+          setGlossSource(resolved.source);
+
+          if (resolved.source === "ollama" && resolved.tokens.length > 0) {
+            tokensRef.current = resolved.tokens;
+            setTokens(resolved.tokens);
+            setCurrentIndex(0);
+            setActiveFrameIndex(0);
+            setActiveFrameUrl(resolved.tokens[0].assetUrl);
+
+            if (isPlayingRef.current && !isPausedRef.current) {
+              executeToken(0);
+            }
+          }
+        })
+        .catch(() => {
+          // Tetap pada fallback lokal jika request dibatalkan atau gagal
+        });
+    }
+  }, [clearTimers, customDictionary, executeToken]);
 
   // Memulai pemutaran sekuens
   const play = useCallback(() => {
@@ -249,6 +294,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
   useEffect(() => {
     return () => {
       clearTimers();
+      abortControllerRef.current?.abort();
     };
   }, [clearTimers]);
 
@@ -267,6 +313,8 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     isFinished,
     playbackSpeed,
     enableTTS,
+    sentenceType,
+    glossSource,
     progress,
     loadSentence,
     play,

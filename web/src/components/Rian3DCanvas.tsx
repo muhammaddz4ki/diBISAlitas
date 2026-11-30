@@ -3,14 +3,15 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Loader2 } from "lucide-react";
 import {
   RianSkeletalController,
-  resolveSkeletalPose,
 } from "@/utils/rianSkeletalEngine";
 
 export interface Rian3DCanvasProps {
   currentSign?: string;
+  sentenceType?: "statement" | "question" | "urgent";
   isAnimating?: boolean;
   speed?: number;
   jacketColor?: "blue" | "dark" | "mustard";
@@ -29,6 +30,7 @@ const BLAZER_COLORS: Record<"blue" | "dark" | "mustard", number[]> = {
 
 export default function Rian3DCanvas({
   currentSign = "neutral",
+  sentenceType = "statement",
   isAnimating = true,
   speed = 1.0,
   jacketColor = "blue",
@@ -50,7 +52,19 @@ export default function Rian3DCanvas({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controllerRef = useRef<RianSkeletalController | null>(null);
   const blazerMaterialRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const skinnedMeshesRef = useRef<THREE.SkinnedMesh[]>([]);
+  const modelRootRef = useRef<THREE.Object3D | null>(null);
   const animFrameIdRef = useRef<number | null>(null);
+
+  // Refs untuk callback agar WebGL useEffect tidak pernah unmount saat parent re-render
+  const onLoadedRef = useRef(onLoaded);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onLoadedRef.current = onLoaded;
+  }, [onLoaded]);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   // Parallax koordinat mouse kursor
   const mousePosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -73,6 +87,12 @@ export default function Rian3DCanvas({
       controllerRef.current.setTargetSign(target);
     }
   }, [currentSign]);
+
+  useEffect(() => {
+    if (controllerRef.current) {
+      controllerRef.current.setSentenceType(sentenceType);
+    }
+  }, [sentenceType]);
 
   useEffect(() => {
     isAnimatingRef.current = isAnimating;
@@ -132,14 +152,18 @@ export default function Rian3DCanvas({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
-    // 2. Camera: Komposisi Waist-Up Lega dengan Headroom Aman & Margin Sisi
+    // 2. Camera: Komposisi Waist-Up Terfokus ke Dada-Leher & Tangan (20-25% lebih dekat untuk keterbacaan 5 jari)
+    // Model Tripo3D memiliki tinggi 1.00m (0..1.00) menghadap +Z; pada skala 1.55 tinggi total 1.55m
+    // Dengan z=1.90 dan lookAt(0, 1.03, 0), rentang Y terlihat [0.41m..1.65m]: kepala utuh & tangan di atas panel bawah
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 20);
-    camera.position.set(0, 1.05, 2.35);
-    camera.lookAt(0, 0.98, 0);
+    camera.position.set(0, 1.06, 1.90);
+    camera.lookAt(0, 1.03, 0);
     cameraRef.current = camera;
 
     // 3. WebGLRenderer Fotorealistik (ACESFilmic + sRGB + Dynamic DevicePixelRatio)
     let renderer: THREE.WebGLRenderer;
+    let pmremGenerator: THREE.PMREMGenerator | null = null;
+    let envRenderTarget: THREE.WebGLRenderTarget | null = null;
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
@@ -149,8 +173,17 @@ export default function Rian3DCanvas({
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.15;
+      renderer.toneMappingExposure = 1.20;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      // PMREM RoomEnvironment lembut untuk studio PBR Bright Matte Clay
+      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      pmremGenerator.compileEquirectangularShader();
+      const roomEnv = new RoomEnvironment();
+      envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      scene.environment = envRenderTarget.texture;
+      (scene as any).environmentIntensity = 0.65;
 
       // Injeksi canvas secara defensif ke isolated mount container
       if (renderer.domElement.parentNode !== mountContainer) {
@@ -160,33 +193,38 @@ export default function Rian3DCanvas({
     } catch (err) {
       console.error("[Rian3DCanvas] Gagal inisialisasi WebGLRenderer:", err);
       setHasError(true);
-      onError?.(err instanceof Error ? err : new Error(String(err)));
+      onErrorRef.current?.(err instanceof Error ? err : new Error(String(err)));
       return;
     }
 
-    // 4. Tata Cahaya Studio Tiga Titik Fotorealistik Terkalibrasi
-    // A. Ambient Light lembut (0.6 intensitas, warna netral kebiruan halus)
-    const ambientLight = new THREE.AmbientLight(0xf1f5f9, 0.6);
+    // 4. Tata Cahaya "Bright Matte Clay Studio" (Mencerahkan wajah, bawah kacamata, dan leher merata)
+    // A. Hemisphere Light utama untuk pantulan langit putih bersih & bounce lantai lembut
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 1.15);
+    hemiLight.position.set(0, 2.5, 0);
+    scene.add(hemiLight);
+
+    // B. Ambient Light halus (0.35 intensitas) agar shadow tidak pernah menghitam kusam
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
     scene.add(ambientLight);
 
-    // B. Directional Key Light dari kanan depan-atas (1.4 intensitas, putih hangat)
-    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.4);
-    keyLight.position.set(1.6, 2.6, 2.2);
+    // C. Directional Key Light hangat dari kanan depan-atas (1.25 intensitas)
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.25);
+    keyLight.position.set(1.3, 2.3, 2.5);
     scene.add(keyLight);
 
-    // C. Soft Fill Light dari kiri depan (0.8 intensitas, biru pastel lembut untuk aksen almamater)
-    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.8);
-    fillLight.position.set(-1.6, 1.6, 1.8);
+    // D. Soft Fill Light dari kiri depan (0.75 intensitas, menerangi sisi bawah kacamata & pipi kiri)
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.75);
+    fillLight.position.set(-1.6, 1.5, 2.1);
     scene.add(fillLight);
 
-    // D. Subtle Rim / Hair Light dari belakang atas (1.2 intensitas, memisahkan lekuk bahu & rambut dari background)
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.2);
-    rimLight.position.set(0, 2.4, -2.0);
+    // E. Subtle Rim / Hair Light dari belakang atas (0.95 intensitas, memisahkan bahu & rambut)
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.95);
+    rimLight.position.set(0, 2.2, -2.0);
     scene.add(rimLight);
 
-    // E. Subtle Lapel / Chest Bounce Light
-    const chestFill = new THREE.DirectionalLight(0xfff8ee, 0.35);
-    chestFill.position.set(0, 0.8, 1.6);
+    // F. Chin / Chest Bounce Light dari bawah-depan agar area bawah kacamata & dagu bebas bayangan gelap
+    const chestFill = new THREE.DirectionalLight(0xfffaf0, 0.38);
+    chestFill.position.set(0, 0.9, 1.9);
     scene.add(chestFill);
 
     // 5. Muat Model Rian Berkerangka (rian_rigged.glb)
@@ -199,36 +237,58 @@ export default function Rian3DCanvas({
         if (isDisposed) return;
         const root = gltf.scene;
 
-        // Skala 78% dan posisikan sedikit turun (-0.18) agar:
-        // 1. Kepala tidak menabrak batas atas / tombol close
-        // 2. Rentangan tangan kiri-kanan tidak terpotong tepi canvas
-        // 3. Menghasilkan framing waist-up yang luas dan lega
-        root.scale.set(0.78, 0.78, 0.78);
-        root.position.set(0, -0.18, 0);
+        // Skala 1.55 mengonversi model Tripo3D (tinggi 1.00m) ke proporsi waist-up ideal
+        root.scale.set(1.55, 1.55, 1.55);
+        root.position.set(0, 0, 0);
         scene.add(root);
+        root.updateMatrixWorld(true);
+        modelRootRef.current = root;
 
-        // Kumpulkan semua tulang armature secara komprehensif
+        // Kumpulkan semua tulang langsung dari skinnedMesh.skeleton.bones terlebih dahulu
         const bones: THREE.Bone[] = [];
         const seenBones = new Set<THREE.Bone>();
+        const collectedSkinnedMeshes: THREE.SkinnedMesh[] = [];
+
+        const ensureAncestorMatrixAutoUpdate = (node: THREE.Object3D | null) => {
+          let cur: THREE.Object3D | null = node;
+          while (cur) {
+            cur.matrixAutoUpdate = true;
+            if (cur === root) break;
+            cur = cur.parent;
+          }
+        };
+
+        root.traverse((child) => {
+          if ((child as any).isMesh) {
+            // Matikan frustum culling agar avatar tidak pernah hilang saat tulang/bounding sphere berputar
+            child.frustumCulled = false;
+          }
+
+          if ((child as any).isSkinnedMesh && (child as any).skeleton) {
+            const sm = child as THREE.SkinnedMesh;
+            sm.frustumCulled = false;
+            collectedSkinnedMeshes.push(sm);
+            if (Array.isArray(sm.skeleton.bones)) {
+              sm.skeleton.bones.forEach((b) => {
+                if (b) {
+                  ensureAncestorMatrixAutoUpdate(b);
+                  if (!seenBones.has(b)) {
+                    seenBones.add(b);
+                    bones.push(b);
+                  }
+                }
+              });
+            }
+          }
+        });
 
         root.traverse((child) => {
           if ((child as any).isBone || child.type === "Bone") {
             const b = child as THREE.Bone;
+            ensureAncestorMatrixAutoUpdate(b);
             if (!seenBones.has(b)) {
               seenBones.add(b);
               bones.push(b);
-            }
-          }
-
-          if ((child as any).isSkinnedMesh && (child as THREE.SkinnedMesh).skeleton) {
-            const sm = child as THREE.SkinnedMesh;
-            if (Array.isArray(sm.skeleton.bones)) {
-              sm.skeleton.bones.forEach((b) => {
-                if (b && !seenBones.has(b)) {
-                  seenBones.add(b);
-                  bones.push(b);
-                }
-              });
             }
           }
 
@@ -254,6 +314,8 @@ export default function Rian3DCanvas({
           }
         });
 
+        skinnedMeshesRef.current = collectedSkinnedMeshes;
+
         // Inisialisasi Skeletal Motion Controller dengan Fuzzy Bone Resolver
         const controller = new RianSkeletalController(bones);
         controllerRef.current = controller;
@@ -265,7 +327,7 @@ export default function Rian3DCanvas({
         controller.setTargetSign(initialSign);
 
         setIsLoading(false);
-        onLoaded?.();
+        onLoadedRef.current?.();
       },
       undefined,
       (err) => {
@@ -273,11 +335,11 @@ export default function Rian3DCanvas({
         console.error("[Rian3DCanvas] Gagal memuat model rian_rigged.glb:", err);
         setHasError(true);
         setIsLoading(false);
-        onError?.(err instanceof Error ? err : new Error(String(err)));
+        onErrorRef.current?.(err instanceof Error ? err : new Error(String(err)));
       }
     );
 
-    // 6. Loop Animasi Utama (Render Loop murni presisi tinggi performance.now() - Bebas Warning Deprecated)
+    // 6. Loop Animasi Utama (Render Loop murni presisi tinggi performance.now())
     lastTimeRef.current = performance.now();
     startTimeRef.current = performance.now();
     const renderLoop = (timeNow?: number) => {
@@ -288,7 +350,7 @@ export default function Rian3DCanvas({
       lastTimeRef.current = currentTime;
       const elapsed = (currentTime - startTimeRef.current) / 1000;
 
-      // Controller selalu di-update setiap frame agar slerp pose selalu tereksekusi mulus
+      // Controller selalu di-update setiap frame agar slerp pose dan fase BISINDO tereksekusi
       if (controllerRef.current) {
         controllerRef.current.update({
           deltaTime: delta,
@@ -300,6 +362,15 @@ export default function Rian3DCanvas({
           clockTime: elapsed,
           isAnimating: isAnimatingRef.current,
         });
+      }
+
+      if (modelRootRef.current) {
+        modelRootRef.current.updateMatrixWorld(true);
+      }
+      if (skinnedMeshesRef.current.length > 0) {
+        for (let i = 0; i < skinnedMeshesRef.current.length; i++) {
+          skinnedMeshesRef.current[i].skeleton?.update();
+        }
       }
 
       if (rendererRef.current && sceneRef.current && cameraRef.current) {
@@ -358,8 +429,11 @@ export default function Rian3DCanvas({
               }
             }
           });
+          sceneRef.current.environment = null;
           sceneRef.current.clear();
         }
+        envRenderTarget?.dispose();
+        pmremGenerator?.dispose();
       } catch {
         // Abaikan error traversal pada scene saat unmount
       }
@@ -396,8 +470,10 @@ export default function Rian3DCanvas({
       cameraRef.current = null;
       rendererRef.current = null;
       blazerMaterialRef.current = null;
+      skinnedMeshesRef.current = [];
+      modelRootRef.current = null;
     };
-  }, [onLoaded, onError]);
+  }, []);
 
   return (
     <div

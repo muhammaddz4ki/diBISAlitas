@@ -12,6 +12,23 @@
  */
 
 import * as THREE from "three";
+import {
+  BISINDO_DICTIONARY,
+  BISINDO_DICTIONARY_STATS,
+  HANDSHAPE_PRESETS,
+  lookupBisindoEntry,
+  translateTextToBisindoQueue,
+  type BisindoSignEntry,
+  type BisindoQueueToken,
+} from "./bisindoDictionary";
+
+export {
+  BISINDO_DICTIONARY,
+  BISINDO_DICTIONARY_STATS,
+  lookupBisindoEntry,
+  translateTextToBisindoQueue,
+};
+export type { BisindoSignEntry, BisindoQueueToken };
 
 // 1. Peta Nama Tulang Mixamo Humanoid Model rian_rigged.glb
 export const RIAN_BONES = {
@@ -992,16 +1009,105 @@ export function resolveSkeletalPose(signKey: string): BoneEulerAngles {
 }
 
 /**
- * Kelas Interpolator Kinematika untuk Karakter Rian 3D
- * Dilengkapi Fuzzy Bone Resolver, peredaman dinamis (9.0 * delta),
- * secondary motion follow-through, respirasi idle organik, dan parallax peredaman lerp lembut (0.05).
+ * Tipe data klip rekaman Motion Capture (kompatibel dengan LiveMocapRecorder & motionCaptureEngine).
+ * Mendukung baik track rotasi tulang langsung (quaternion/euler per sendi)
+ * maupun landmark 2D/3D MediaPipe Holistic untuk retargeting otomatis ke 44+ sendi Rian.
+ */
+export interface MocapLandmarkPoint {
+  x: number;
+  y: number;
+  z?: number;
+  visibility?: number;
+}
+
+export interface MocapHandLandmarks {
+  wrist: MocapLandmarkPoint;
+  thumb: MocapLandmarkPoint[];
+  index: MocapLandmarkPoint[];
+  middle: MocapLandmarkPoint[];
+  ring: MocapLandmarkPoint[];
+  pinky: MocapLandmarkPoint[];
+}
+
+export interface MocapFrameLandmarks {
+  face?: {
+    noseTip?: MocapLandmarkPoint;
+    chin?: MocapLandmarkPoint;
+  };
+  pose?: {
+    nose: MocapLandmarkPoint;
+    neck: MocapLandmarkPoint;
+    leftShoulder: MocapLandmarkPoint;
+    rightShoulder: MocapLandmarkPoint;
+    leftElbow: MocapLandmarkPoint;
+    rightElbow: MocapLandmarkPoint;
+    leftWrist: MocapLandmarkPoint;
+    rightWrist: MocapLandmarkPoint;
+  };
+  rightHand?: MocapHandLandmarks;
+  leftHand?: MocapHandLandmarks;
+}
+
+export interface MocapClipKeyframe {
+  time: number;
+  bones?: Record<string, [number, number, number, number] | [number, number, number]>;
+  landmarks?: MocapFrameLandmarks;
+}
+
+export interface MocapClipData {
+  signKey: string;
+  fps?: number;
+  duration?: number;
+  loop?: boolean;
+  frames: MocapClipKeyframe[];
+}
+
+export type BisindoPhrasePhase = "prep" | "stroke" | "hold" | "coarticulation" | "idle";
+
+function smoothstep01(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function cubicEaseOut(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - x, 3);
+}
+
+function bellCurve(u: number, start: number, end: number): number {
+  if (u <= start || u >= end) return 0;
+  const norm = (u - start) / (end - start);
+  return Math.sin(norm * Math.PI);
+}
+
+/**
+ * Kelas Interpolator Kinematika Multi-Phase BISINDO untuk Karakter Rian 3D.
+ * Mengimplementasikan ritme penutur Tuli asli (Preparation -> Stroke -> Hold -> Co-articulation),
+ * rotasi relatif terhadap restQuaternion Tripo3D, Non-Manual Markers (NMM) pada
+ * Spine2/Neck/Head/Shoulders, serta Hybrid Bridge untuk playback rekaman mocap JSON.
  */
 export class RianSkeletalController {
   private bonesMap: Map<string, THREE.Bone> = new Map();
+  private primaryKeyByBone: Map<THREE.Bone, string> = new Map();
   private restQuaternions: Map<string, THREE.Quaternion> = new Map();
+  private restWorldQuaternions: Map<string, THREE.Quaternion> = new Map();
+  private restPositions: Map<string, THREE.Vector3> = new Map();
   private currentQuaternions: Map<string, THREE.Quaternion> = new Map();
   private targetQuaternions: Map<string, THREE.Quaternion> = new Map();
+
+  // Keyframe snapshots untuk Multi-Phase Phrase Engine
+  private fromQuaternions: Map<string, THREE.Quaternion> = new Map();
+  private prepQuaternions: Map<string, THREE.Quaternion> = new Map();
+  private strokeQuaternions: Map<string, THREE.Quaternion> = new Map();
+  private coartQuaternions: Map<string, THREE.Quaternion> = new Map();
+
   private activeSignKey: string = "neutral";
+  private activeDictEntry: BisindoSignEntry | null = null;
+  private sentenceType: "statement" | "question" | "urgent" = "statement";
+  private signQueue: string[] = [];
+  private phraseProgress: number = 0;
+  private phraseDuration: number = 1.25;
+  private currentPhase: BisindoPhrasePhase = "idle";
   public readonly mappedJointsCount: number = 0;
 
   // Koordinat parallax kursor internal dengan peredaman lerp lembut
@@ -1011,41 +1117,79 @@ export class RianSkeletalController {
   private rightHandLagQ: THREE.Quaternion = new THREE.Quaternion();
   private leftHandLagQ: THREE.Quaternion = new THREE.Quaternion();
 
-  // Pewaktu impuls transisi dinamis (ayunan melengkung di signing space antar-kata)
-  private transitionTimer: number = 0;
+  // Hybrid Bridge: Rekaman Mocap JSON
+  private registeredMocapClips: Map<string, MocapClipData> = new Map();
+  private activeMocapClip: MocapClipData | null = null;
+  private mocapElapsed: number = 0;
+
+  // Reusable math objects (zero-allocation di render loop)
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, "XYZ");
+  private readonly tmpQuatA = new THREE.Quaternion();
+  private readonly tmpQuatB = new THREE.Quaternion();
+  private readonly tmpQuatC = new THREE.Quaternion();
 
   public constructor(bones: THREE.Bone[]) {
-    // 1. Simpan semua tulang asli berdasarkan namanya
+    // Pastikan matrixAutoUpdate aktif & world matrix up-to-date sebelum membaca restWorldQuaternion
     bones.forEach((bone) => {
-      this.bonesMap.set(bone.name, bone);
-      this.restQuaternions.set(bone.name, bone.quaternion.clone());
-      this.currentQuaternions.set(bone.name, bone.quaternion.clone());
-      this.targetQuaternions.set(bone.name, bone.quaternion.clone());
+      bone.matrixAutoUpdate = true;
+      bone.updateWorldMatrix(true, false);
     });
 
-    // 2. Petakan setiap kunci kanonikal dari BONE_ALIASES menggunakan Fuzzy Bone Resolver
+    // 1. Petakan setiap kunci kanonikal dari BONE_ALIASES TERLEBIH DAHULU
+    // sehingga key kanonikal ("RightArm", "RightForeArm", dst.) selalu menjadi primary key
+    // sebelum nama mentah GLB ("mixamorig:RightArm") -- mencegah shadowing di loop slerp.
     let mappedCount = 0;
     Object.keys(BONE_ALIASES).forEach((canonicalKey) => {
-      let resolvedBone: THREE.Bone | null | undefined = this.bonesMap.get(canonicalKey);
-      if (!resolvedBone) {
-        resolvedBone = resolveBoneByAlias(canonicalKey, bones);
-      }
+      const resolvedBone =
+        bones.find((b) => b.name === canonicalKey) ||
+        resolveBoneByAlias(canonicalKey, bones);
 
       if (resolvedBone) {
         mappedCount++;
+        const restQ = resolvedBone.quaternion.clone();
+        const restWorldQ = new THREE.Quaternion();
+        resolvedBone.getWorldQuaternion(restWorldQ);
+
         this.bonesMap.set(canonicalKey, resolvedBone);
-        if (!this.restQuaternions.has(canonicalKey)) {
-          this.restQuaternions.set(canonicalKey, resolvedBone.quaternion.clone());
-          this.currentQuaternions.set(canonicalKey, resolvedBone.quaternion.clone());
-          this.targetQuaternions.set(canonicalKey, resolvedBone.quaternion.clone());
+        if (!this.primaryKeyByBone.has(resolvedBone)) {
+          this.primaryKeyByBone.set(resolvedBone, canonicalKey);
         }
+        this.restQuaternions.set(canonicalKey, restQ);
+        this.restWorldQuaternions.set(canonicalKey, restWorldQ);
+        this.restPositions.set(canonicalKey, resolvedBone.position.clone());
+        this.currentQuaternions.set(canonicalKey, restQ.clone());
+        this.targetQuaternions.set(canonicalKey, restQ.clone());
+      }
+    });
+
+    // 2. Daftarkan sisa tulang mentah GLB yang belum terpetakan ke kunci kanonikal (misal kaki/ujung jari)
+    bones.forEach((bone) => {
+      if (!this.primaryKeyByBone.has(bone)) {
+        const restQ = bone.quaternion.clone();
+        const restWorldQ = new THREE.Quaternion();
+        bone.getWorldQuaternion(restWorldQ);
+
+        this.bonesMap.set(bone.name, bone);
+        this.primaryKeyByBone.set(bone, bone.name);
+        this.restQuaternions.set(bone.name, restQ);
+        this.restWorldQuaternions.set(bone.name, restWorldQ);
+        this.restPositions.set(bone.name, bone.position.clone());
+        this.currentQuaternions.set(bone.name, restQ.clone());
+        this.targetQuaternions.set(bone.name, restQ.clone());
+      } else if (!this.bonesMap.has(bone.name)) {
+        // Alias lookup opsional ke bone yang sama tanpa menimpa primary key
+        const primaryKey = this.primaryKeyByBone.get(bone)!;
+        this.bonesMap.set(bone.name, bone);
+        this.restQuaternions.set(bone.name, this.restQuaternions.get(primaryKey)!.clone());
+        this.restWorldQuaternions.set(bone.name, this.restWorldQuaternions.get(primaryKey)!.clone());
+        this.restPositions.set(bone.name, this.restPositions.get(primaryKey)!.clone());
+        this.currentQuaternions.set(bone.name, this.currentQuaternions.get(primaryKey)!.clone());
+        this.targetQuaternions.set(bone.name, this.targetQuaternions.get(primaryKey)!.clone());
       }
     });
 
     this.mappedJointsCount = mappedCount;
-
-    // Log ringkas satu baris saat model dimuat (sesuai instruksi pengerjaan)
-    console.log(`[Rian3D] Bones mapped: ${mappedCount} joints`);
+    console.log(`[Rian3D] Bones mapped: ${mappedCount} joints (Tripo3D rest-pose calibrated)`);
 
     const initRightHand = this.restQuaternions.get(RIAN_BONES.RIGHT_HAND);
     if (initRightHand) this.rightHandLagQ.copy(initRightHand);
@@ -1057,43 +1201,778 @@ export class RianSkeletalController {
   }
 
   /**
-   * Menetapkan pose isyarat target baru
+   * Validasi anti-NaN & panjang non-nol untuk quaternion sebelum ditulis ke tulang.
    */
-  public setTargetSign(signKey: string): void {
-    if (signKey !== this.activeSignKey) {
-      this.transitionTimer = 0.45; // Picu dorongan ayunan transisi dinamis 450ms
-    }
-    this.activeSignKey = signKey;
-    const pose = resolveSkeletalPose(signKey);
+  private isValidQuat(q: THREE.Quaternion | null | undefined): q is THREE.Quaternion {
+    if (!q) return false;
+    return (
+      Number.isFinite(q.x) &&
+      Number.isFinite(q.y) &&
+      Number.isFinite(q.z) &&
+      Number.isFinite(q.w) &&
+      q.lengthSq() > 1e-8
+    );
+  }
 
-    // Reset seluruh target ke rest pose terlebih dahulu
+  /**
+   * Mengonversi rotasi character-space (X=pitch, Y=yaw, Z=roll dengan karakter menghadap +Z)
+   * menjadi rotasi lokal relatif terhadap restQuaternion tulang Tripo3D.
+   */
+  private computeCharacterDeltaLocal(boneKey: string, charEuler: THREE.Euler): THREE.Quaternion {
+    const restWorldQ = this.restWorldQuaternions.get(boneKey);
+    const deltaCharQ = this.tmpQuatA.setFromEuler(charEuler);
+    if (!restWorldQ || !this.isValidQuat(restWorldQ)) return deltaCharQ.clone();
+
+    const invRestWorldQ = this.tmpQuatB.copy(restWorldQ).invert();
+    // Q_local_delta = R_w^-1 * Q_char * R_w
+    const result = invRestWorldQ.multiply(deltaCharQ).multiply(restWorldQ).clone();
+    return this.isValidQuat(result) ? result : new THREE.Quaternion();
+  }
+
+  /**
+   * Menerapkan overlay rotasi character-space secara langsung ke tulang saat ini.
+   */
+  private applyCharacterOverlay(boneKey: string, pitchX: number, yawY: number, rollZ: number): void {
+    if (!Number.isFinite(pitchX) || !Number.isFinite(yawY) || !Number.isFinite(rollZ)) return;
+    const bone = this.bonesMap.get(boneKey);
+    if (!bone) return;
+    this.tmpEuler.set(pitchX, yawY, rollZ, "YXZ");
+    const localDelta = this.computeCharacterDeltaLocal(boneKey, this.tmpEuler);
+    if (this.isValidQuat(localDelta)) {
+      bone.quaternion.multiply(localDelta);
+      bone.quaternion.normalize();
+    }
+  }
+
+  /**
+   * Mengonversi sudut pustaka SKELETAL_POSE_LIBRARY ke ruang karakter Tripo3D (YXZ),
+   * mengompensasi A-pose 45 derajat agar posisi siap turun rileks dan gestur terangkat ke dada.
+   */
+  private mapLibraryAnglesToCharacterSpace(
+    boneKey: string,
+    angles: [number, number, number],
+    isNeutralPose: boolean
+  ): [number, number, number] {
+    const ax = Number.isFinite(angles[0]) ? angles[0] : 0;
+    const ay = Number.isFinite(angles[1]) ? angles[1] : 0;
+    const az = Number.isFinite(angles[2]) ? angles[2] : 0;
+
+    if (isNeutralPose) {
+      if (boneKey === RIAN_BONES.RIGHT_ARM) return [-0.10, 0.06, 0.58];
+      if (boneKey === RIAN_BONES.RIGHT_FOREARM) return [-0.36, 0.14, 0.14];
+      if (boneKey === RIAN_BONES.RIGHT_HAND) return [0.0, 0.10, 0.0];
+      if (boneKey === RIAN_BONES.LEFT_ARM) return [-0.10, -0.06, -0.58];
+      if (boneKey === RIAN_BONES.LEFT_FOREARM) return [-0.36, -0.14, -0.14];
+      if (boneKey === RIAN_BONES.LEFT_HAND) return [0.0, -0.10, 0.0];
+    }
+
+    if (boneKey === RIAN_BONES.RIGHT_ARM) {
+      // Abduksi tinggi seperti "halo" (az < -0.4) diangkat keluar, selain itu adduksi ke dada
+      const rz = az < -0.4 ? 0.12 + az * 0.40 : 0.45 + az * 0.30;
+      return [ax * 0.80, -ay * 0.90, rz];
+    }
+    if (boneKey === RIAN_BONES.LEFT_ARM) {
+      // Jika lengan kiri dalam pose istirahat (tidak diangkat aktif), turunkan rileks di samping pinggul
+      if (ax > -0.55 && az > -0.25) {
+        return [-0.12, -0.06, -0.56];
+      }
+      const rz = az > 0.4 ? -0.12 + az * 0.40 : -0.45 + az * 0.30;
+      return [ax * 0.80, -ay * 0.90, rz];
+    }
+    if (boneKey === RIAN_BONES.RIGHT_FOREARM) {
+      return [ax * 0.82, ay * 1.35 + 0.14, az * 0.45];
+    }
+    if (boneKey === RIAN_BONES.LEFT_FOREARM) {
+      if (ax > -1.15) {
+        return [-0.38, -0.12, -0.14];
+      }
+      return [ax * 0.82, ay * 1.35 - 0.14, az * 0.45];
+    }
+    if (boneKey === RIAN_BONES.RIGHT_HAND || boneKey === RIAN_BONES.LEFT_HAND) {
+      return [-ax * 0.40, ay * 0.50, az * 0.50];
+    }
+    if (
+      boneKey === RIAN_BONES.HEAD ||
+      boneKey === RIAN_BONES.NECK ||
+      boneKey === RIAN_BONES.SPINE ||
+      boneKey === RIAN_BONES.SPINE1 ||
+      boneKey === RIAN_BONES.SPINE2
+    ) {
+      return [-ax, ay, az];
+    }
+    return [ax, ay, az];
+  }
+
+  /**
+   * Membangun map target quaternion dari BoneEulerAngles relatif terhadap restQuaternion.
+   * Mengkalibrasi sumbu fleksi jari dan konversi character-space untuk seluruh sendi Tripo3D.
+   */
+  private buildPoseQuaternions(
+    pose: BoneEulerAngles,
+    scaleFactor: number = 1.0,
+    isNeutralPose: boolean = false
+  ): Map<string, THREE.Quaternion> {
+    const result = new Map<string, THREE.Quaternion>();
     this.restQuaternions.forEach((restQ, boneKey) => {
-      this.targetQuaternions.set(boneKey, restQ.clone());
+      result.set(boneKey, restQ.clone());
     });
 
-    // Terapkan rotasi target dari preset
+    const safeScale = Number.isFinite(scaleFactor) ? scaleFactor : 1.0;
     const tempEuler = new THREE.Euler(0, 0, 0, "XYZ");
     const deltaQ = new THREE.Quaternion();
 
     Object.entries(pose).forEach(([boneKey, angles]) => {
       const restQ = this.restQuaternions.get(boneKey);
-      if (!restQ) return;
+      if (!restQ || !this.isValidQuat(restQ)) return;
 
-      tempEuler.set(angles[0], angles[1], angles[2], "XYZ");
-      deltaQ.setFromEuler(tempEuler);
+      const isLeftFinger =
+        boneKey.startsWith("LeftHand") && boneKey !== RIAN_BONES.LEFT_HAND;
+      const isRightFinger =
+        boneKey.startsWith("RightHand") && boneKey !== RIAN_BONES.RIGHT_HAND;
 
-      // Gabungkan rotasi dasar dengan rotasi pose
-      const finalQ = restQ.clone().multiply(deltaQ);
-      this.targetQuaternions.set(boneKey, finalQ);
+      if (isLeftFinger || isRightFinger) {
+        // Kalibrasi sumbu fleksi jari pada rig Tripo3D:
+        // Kanan menekuk ke telapak pada +X, Kiri pada -X
+        const ax = Number.isFinite(angles[0]) ? angles[0] : 0;
+        const ay = Number.isFinite(angles[1]) ? angles[1] : 0;
+        const az = Number.isFinite(angles[2]) ? angles[2] : 0;
+        const curlX = isRightFinger ? -ax : ax;
+        tempEuler.set(curlX * safeScale, ay * safeScale, az * safeScale, "XYZ");
+        deltaQ.setFromEuler(tempEuler);
+        const finalQ = restQ.clone().multiply(deltaQ);
+        if (this.isValidQuat(finalQ)) {
+          result.set(boneKey, finalQ);
+        }
+      } else {
+        const [rx, ry, rz] = this.mapLibraryAnglesToCharacterSpace(
+          boneKey,
+          angles,
+          isNeutralPose
+        );
+        const charEuler = new THREE.Euler(
+          rx * safeScale,
+          ry * safeScale,
+          rz * safeScale,
+          "YXZ"
+        );
+        const localDelta = this.computeCharacterDeltaLocal(boneKey, charEuler);
+        const finalQ = restQ.clone().multiply(localDelta);
+        if (this.isValidQuat(finalQ)) {
+          result.set(boneKey, finalQ);
+        }
+      }
     });
+
+    return result;
   }
 
   /**
-   * Pembaruan per-frame menggunakan Quaternion Slerp halus dengan peredaman (damping rate 9.0 * delta)
-   * Dilengkapi secondary motion follow-through pada pergelangan tangan,
-   * pernapasan idle organik menggunakan gelombang sinus Math.sin(time * 1.8),
-   * parallax lerp peredaman lembut (0.05), ayunan transisi melengkung antar-kata,
-   * serta animasi dinamis kontinu saat isyarat aktif.
+   * Membangun target quaternion langsung dari entri Kamus Parametrik BISINDO
+   * dalam Character Space 1:1 terkalibrasi (tanpa faktor legacy), dengan parameter
+   * armScale (posisi lengan) dan fingerScale (pra-bentuk jari pada prep vs stroke).
+   */
+  private buildDictionaryPoseQuaternions(
+    entry: BisindoSignEntry,
+    armScale: number = 1.0,
+    fingerScale: number = 1.0
+  ): Map<string, THREE.Quaternion> {
+    const result = new Map<string, THREE.Quaternion>();
+    this.restQuaternions.forEach((restQ, boneKey) => {
+      result.set(boneKey, restQ.clone());
+    });
+
+    const safeArm = Number.isFinite(armScale) ? armScale : 1.0;
+    const safeFinger = Number.isFinite(fingerScale) ? fingerScale : 1.0;
+
+    const applyCharBone = (boneKey: string, angles: [number, number, number] | undefined, scale: number) => {
+      if (!angles) return;
+      const restQ = this.restQuaternions.get(boneKey);
+      if (!restQ || !this.isValidQuat(restQ)) return;
+      const ax = Number.isFinite(angles[0]) ? angles[0] : 0;
+      const ay = Number.isFinite(angles[1]) ? angles[1] : 0;
+      const az = Number.isFinite(angles[2]) ? angles[2] : 0;
+      const charEuler = new THREE.Euler(ax * scale, ay * scale, az * scale, "YXZ");
+      const localDelta = this.computeCharacterDeltaLocal(boneKey, charEuler);
+      const finalQ = restQ.clone().multiply(localDelta);
+      if (this.isValidQuat(finalQ)) {
+        result.set(boneKey, finalQ);
+      }
+    };
+
+    // 1. Lengan Kanan & Kiri (jika satu-tangan, lengan kiri tetap di posisi istirahat rileks)
+    applyCharBone(RIAN_BONES.RIGHT_SHOULDER, entry.rightArmPose.shoulder, safeArm);
+    applyCharBone(RIAN_BONES.RIGHT_ARM, entry.rightArmPose.arm, safeArm);
+    applyCharBone(RIAN_BONES.RIGHT_FOREARM, entry.rightArmPose.foreArm, safeArm);
+    applyCharBone(RIAN_BONES.RIGHT_HAND, entry.rightArmPose.hand, safeArm);
+
+    applyCharBone(RIAN_BONES.LEFT_SHOULDER, entry.leftArmPose.shoulder, entry.twoHanded ? safeArm : 1.0);
+    applyCharBone(RIAN_BONES.LEFT_ARM, entry.leftArmPose.arm, entry.twoHanded ? safeArm : 1.0);
+    applyCharBone(RIAN_BONES.LEFT_FOREARM, entry.leftArmPose.foreArm, entry.twoHanded ? safeArm : 1.0);
+    applyCharBone(RIAN_BONES.LEFT_HAND, entry.leftArmPose.hand, entry.twoHanded ? safeArm : 1.0);
+
+    // 2. Bentuk 5 Jari Kanan & Kiri (Handshape Preset terkalibrasi ke sumbu telapak Tripo3D)
+    const rightFingers = createFingerRotations("Right", HANDSHAPE_PRESETS[entry.rightHandshape]);
+    const leftFingers = createFingerRotations("Left", HANDSHAPE_PRESETS[entry.leftHandshape]);
+    const tempEuler = new THREE.Euler(0, 0, 0, "XYZ");
+    const deltaQ = new THREE.Quaternion();
+
+    const applyFingers = (fingers: BoneEulerAngles, isRight: boolean, scale: number) => {
+      Object.entries(fingers).forEach(([boneKey, angles]) => {
+        const restQ = this.restQuaternions.get(boneKey);
+        if (!restQ || !this.isValidQuat(restQ)) return;
+        const ax = Number.isFinite(angles[0]) ? angles[0] : 0;
+        const ay = Number.isFinite(angles[1]) ? angles[1] : 0;
+        const az = Number.isFinite(angles[2]) ? angles[2] : 0;
+        const curlX = isRight ? -ax : ax;
+        tempEuler.set(curlX * scale, ay * scale, az * scale, "XYZ");
+        deltaQ.setFromEuler(tempEuler);
+        const finalQ = restQ.clone().multiply(deltaQ);
+        if (this.isValidQuat(finalQ)) {
+          result.set(boneKey, finalQ);
+        }
+      });
+    };
+
+    applyFingers(rightFingers, true, safeFinger);
+    applyFingers(leftFingers, false, entry.twoHanded ? safeFinger : 1.0);
+
+    return result;
+  }
+
+  /**
+   * Menetapkan tipe kalimat aktif ("statement" | "question" | "urgent") untuk modulasi NMM.
+   */
+  public setSentenceType(type: "statement" | "question" | "urgent"): void {
+    this.sentenceType = type;
+  }
+
+  /**
+   * Mengembalikan entri kamus BISINDO yang sedang aktif (jika ada).
+   */
+  public getActiveEntry(): BisindoSignEntry | null {
+    return this.activeDictEntry;
+  }
+
+  /**
+   * Mendaftarkan klip rekaman mocap JSON untuk sebuah kata isyarat.
+   * Jika terdaftar, setTargetSign akan memprioritaskan klip ini di atas pose prosedural.
+   */
+  public registerMocapClip(signKey: string, clipData: MocapClipData): void {
+    const normalized = signKey.toLowerCase().replace(/[-_ ]/g, "_");
+    this.registeredMocapClips.set(normalized, clipData);
+  }
+
+  /**
+   * Memutar klip rekaman mocap JSON secara langsung pada sendi Rian.
+   */
+  public playMocapClip(clipData: MocapClipData): void {
+    if (!clipData || !Array.isArray(clipData.frames) || clipData.frames.length === 0) {
+      return;
+    }
+    this.activeMocapClip = clipData;
+    this.mocapElapsed = 0;
+    this.activeSignKey = clipData.signKey || this.activeSignKey;
+    this.currentPhase = "stroke";
+  }
+
+  /**
+   * Menghentikan playback mocap dan kembali ke mesin prosedural Multi-Phase BISINDO.
+   */
+  public stopMocapClip(): void {
+    this.activeMocapClip = null;
+    this.mocapElapsed = 0;
+  }
+
+  /**
+   * Menjadwalkan antrean kata/isyarat beruntun agar fase co-articulation langsung
+   * menyambung ke fase preparation kata berikutnya tanpa menjatuhkan lengan.
+   */
+  public queueSigns(signs: string[]): void {
+    this.signQueue = signs.filter((s) => s && s.trim().length > 0);
+    if (this.signQueue.length > 0) {
+      const next = this.signQueue.shift()!;
+      this.setTargetSign(next);
+    }
+  }
+
+  /**
+   * Menjadwalkan kalimat Bahasa Indonesia utuh melalui NLP Tokenizer & Auto-Fingerspelling.
+   */
+  public playSentence(text: string): BisindoQueueToken[] {
+    const tokens = translateTextToBisindoQueue(text);
+    if (tokens.length > 0) {
+      this.queueSigns(tokens.map((t) => t.key));
+    }
+    return tokens;
+  }
+
+  /**
+   * Mengembalikan fase BISINDO yang sedang berjalan saat ini.
+   */
+  public getCurrentPhase(): BisindoPhrasePhase {
+    return this.currentPhase;
+  }
+
+  /**
+   * Menetapkan pose isyarat target baru dan menyiapkan 4-fase Multi-Keyframe
+   * (prep -> stroke -> hold -> coarticulation).
+   * Menggunakan Kamus Penuh BISINDO 3D atau Auto-Fingerspelling A-Z untuk kata OOV.
+   */
+  public setTargetSign(signKey: string): void {
+    const cleanKey = (signKey || "neutral").trim() || "neutral";
+    const normalized = cleanKey.toLowerCase().replace(/[-_ ]/g, "_");
+
+    // Prioritaskan rekaman mocap jika tersedia untuk kata ini
+    const registeredClip = this.registeredMocapClips.get(normalized);
+    if (registeredClip) {
+      this.activeDictEntry = null;
+      this.playMocapClip(registeredClip);
+      return;
+    }
+
+    this.activeMocapClip = null;
+
+    if (cleanKey === this.activeSignKey && this.currentPhase !== "idle") {
+      return;
+    }
+
+    const isNeutral =
+      normalized === "neutral" ||
+      normalized === "idle" ||
+      normalized === "pause" ||
+      normalized === "istirahat" ||
+      normalized === "siap" ||
+      normalized === "posisi_siap";
+
+    // Snapshot pose saat ini sebagai titik awal fase preparation
+    this.fromQuaternions.clear();
+    this.bonesMap.forEach((bone, key) => {
+      const curQ = this.currentQuaternions.get(key) || bone.quaternion;
+      this.fromQuaternions.set(
+        key,
+        this.isValidQuat(curQ) ? curQ.clone() : new THREE.Quaternion()
+      );
+    });
+
+    if (isNeutral) {
+      this.activeSignKey = cleanKey;
+      this.activeDictEntry = null;
+      this.currentPhase = "idle";
+      this.phraseProgress = 0;
+      const idleQuats = this.buildPoseQuaternions(
+        SKELETAL_POSE_LIBRARY.neutral,
+        1.0,
+        true
+      );
+      idleQuats.forEach((q, boneKey) => {
+        if (this.isValidQuat(q)) {
+          this.targetQuaternions.set(boneKey, q);
+        }
+      });
+      return;
+    }
+
+    // 1. Cari entri di Kamus Penuh BISINDO (26 huruf, 11 angka, 100+ kosakata)
+    let dictEntry = lookupBisindoEntry(cleanKey);
+
+    // 2. Jika kata OOV (tidak ada di kamus/stemmer/sinonim), pecah menjadi ejaan jari A-Z
+    if (!dictEntry && !SKELETAL_POSE_LIBRARY[normalized]) {
+      const oovTokens = translateTextToBisindoQueue(cleanKey);
+      if (oovTokens.length > 0) {
+        const firstKey = oovTokens[0].key;
+        if (oovTokens.length > 1) {
+          this.signQueue = [...oovTokens.slice(1).map((t) => t.key), ...this.signQueue];
+        }
+        dictEntry = lookupBisindoEntry(firstKey);
+        this.activeSignKey = firstKey;
+      } else {
+        this.activeSignKey = cleanKey;
+      }
+    } else {
+      this.activeSignKey = cleanKey;
+    }
+
+    if (dictEntry) {
+      this.activeDictEntry = dictEntry;
+      this.phraseDuration = Math.max(0.35, dictEntry.durationSec);
+      this.phraseProgress = 0;
+      this.currentPhase = "prep";
+
+      // Prep: angkat lengan 82% ke signing space, pra-bentuk jari 55%
+      this.prepQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 0.82, 0.55);
+      // Stroke: konfigurasi penuh 100%
+      this.strokeQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 1.0, 1.0);
+
+      // Co-articulation: langsung transisi ke kata/huruf berikutnya tanpa menjatuhkan lengan
+      if (this.signQueue.length > 0) {
+        const nextEntry = lookupBisindoEntry(this.signQueue[0]);
+        if (nextEntry) {
+          this.coartQuaternions = this.buildDictionaryPoseQuaternions(nextEntry, 0.72, 0.45);
+        } else {
+          const nextPose = resolveSkeletalPose(this.signQueue[0]);
+          this.coartQuaternions = this.buildPoseQuaternions(nextPose, 0.68, false);
+        }
+      } else {
+        this.coartQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 0.90, 0.88);
+      }
+      return;
+    }
+
+    // Fallback ke pustaka legacy jika dipanggil dengan kunci khusus yang tersisa
+    this.activeDictEntry = null;
+    const pose = resolveSkeletalPose(cleanKey);
+    const isSingleLetter = cleanKey.replace(/[^a-zA-Z0-9]/g, "").length === 1;
+    this.phraseDuration = isSingleLetter ? 0.42 : 1.15;
+    this.phraseProgress = 0;
+    this.currentPhase = "prep";
+
+    this.prepQuaternions = this.buildPoseQuaternions(pose, 0.78, false);
+    this.strokeQuaternions = this.buildPoseQuaternions(pose, 1.0, false);
+    if (this.signQueue.length > 0) {
+      const nextPose = resolveSkeletalPose(this.signQueue[0]);
+      this.coartQuaternions = this.buildPoseQuaternions(nextPose, 0.65, false);
+    } else {
+      this.coartQuaternions = this.buildPoseQuaternions(pose, 0.86, false);
+    }
+  }
+
+  /**
+   * Mengevaluasi NMM (Non-Manual Markers) pada Spine2, Neck, Head, LeftShoulder, RightShoulder
+   * sesuai parameter nmm entri kamus BISINDO dan fase kurva saat ini.
+   */
+  private applyNonManualMarkers(u: number, speed: number): void {
+    const lowerSign = (this.activeSignKey || "").toLowerCase().replace(/[-_ ]/g, "_");
+    if (
+      lowerSign === "neutral" ||
+      lowerSign === "idle" ||
+      lowerSign === "pause" ||
+      lowerSign === "istirahat"
+    ) {
+      return;
+    }
+
+    const activeEnv = smoothstep01(u / 0.25) * (1 - smoothstep01((u - 0.85) / 0.15));
+    const nmm = this.activeDictEntry?.nmm;
+
+    // A. Pergeseran bobot torso & tatapan kepala mengikuti tangan kanan dominan
+    const torsoYaw = (nmm?.torsoYaw ?? -0.04) * activeEnv;
+    const torsoPitch = (nmm?.torsoPitch ?? 0) * activeEnv;
+    this.applyCharacterOverlay(RIAN_BONES.SPINE2, torsoPitch, torsoYaw, 0);
+    this.applyCharacterOverlay(RIAN_BONES.NECK, torsoPitch * 0.4, torsoYaw * 0.65, 0);
+
+    if (nmm) {
+      if (nmm.type === "question" || nmm.type === "greeting" || (nmm.type === "neutral" && this.sentenceType === "question")) {
+        const qEnv = smoothstep01((u - 0.12) / 0.28) * (1 - smoothstep01((u - 0.85) / 0.15));
+        const hp = (nmm.headPitch ?? 0.07) * qEnv;
+        const hy = (nmm.headYaw ?? -0.03) * qEnv;
+        const hr = (nmm.headRoll ?? 0.06) * qEnv;
+        const sl = (nmm.shoulderLift ?? 0.05) * qEnv;
+        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, hy, hr);
+        this.applyCharacterOverlay(RIAN_BONES.NECK, hp * 0.5, 0, hr * 0.4);
+        this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
+      } else if (nmm.type === "affirmation" || nmm.type === "empathy") {
+        // Anggukan kepala tegas sinkron tepat di puncak stroke (0.28 - 0.68)
+        const nodPulse = bellCurve(u, 0.28, 0.68);
+        const hp = (nmm.headPitch ?? -0.12) * nodPulse;
+        const hr = (nmm.headRoll ?? 0) * nodPulse;
+        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, 0, hr);
+        this.applyCharacterOverlay(RIAN_BONES.NECK, hp * 0.45, 0, 0);
+        this.applyCharacterOverlay(RIAN_BONES.SPINE2, hp * 0.2, 0, 0);
+      } else if (nmm.type === "negation") {
+        const shakeEnv = bellCurve(u, 0.18, 0.72);
+        const amp = Math.abs(nmm.headYaw ?? 0.15);
+        const shakeAngle = Math.sin(u * Math.PI * 4.0 * Math.max(0.8, speed)) * amp * shakeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
+        this.applyCharacterOverlay(RIAN_BONES.NECK, 0, shakeAngle * 0.45, 0);
+      } else if (nmm.type === "urgent" || (nmm.type === "neutral" && this.sentenceType === "urgent")) {
+        const urgEnv = smoothstep01((u - 0.15) / 0.25) * (1 - smoothstep01((u - 0.85) / 0.15));
+        const hp = (nmm.headPitch ?? 0.07) * urgEnv;
+        const sl = (nmm.shoulderLift ?? 0.06) * urgEnv;
+        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, 0, 0);
+        this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
+      }
+      return;
+    }
+
+    // Fallback NMM jika tidak memakai entri kamus langsung
+    if (lowerSign.includes("halo") || lowerSign.includes("apa")) {
+      const qEnv = smoothstep01((u - 0.15) / 0.30) * (1 - smoothstep01((u - 0.85) / 0.15));
+      this.applyCharacterOverlay(RIAN_BONES.HEAD, 0.06 * qEnv, -0.04 * qEnv, 0.065 * qEnv);
+    } else if (lowerSign.includes("bisa") || lowerSign.includes("terima") || lowerSign === "ya") {
+      const nodPulse = bellCurve(u, 0.30, 0.68);
+      this.applyCharacterOverlay(RIAN_BONES.HEAD, -0.14 * nodPulse, 0, 0);
+    } else if (lowerSign.includes("tidak")) {
+      const shakeEnv = bellCurve(u, 0.20, 0.72);
+      const shakeAngle = Math.sin(u * Math.PI * 4.0 * Math.max(0.8, speed)) * 0.15 * shakeEnv;
+      this.applyCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
+    }
+  }
+
+  /**
+   * Menerapkan lintasan gerakan spesifik kata hanya pada fase stroke (0.25 - 0.65)
+   * berdasarkan parameter `movement` dari Kamus Penuh BISINDO 3D.
+   */
+  private applyStrokeArticulation(u: number): void {
+    const strokeEnv = bellCurve(u, 0.20, 0.70);
+    if (strokeEnv <= 0.001) return;
+
+    const movement = this.activeDictEntry?.movement;
+    if (!movement || movement.pattern === "STATIC_HOLD") return;
+
+    const amp = movement.amplitude || 0.16;
+    const cycles = movement.cycles || 1;
+    const strokePhase = Math.max(0, Math.min(1, (u - 0.25) / 0.40));
+    const eased = cubicEaseOut(strokePhase);
+    const twoHanded = this.activeDictEntry?.twoHanded ?? false;
+
+    switch (movement.pattern) {
+      case "WAVE_LATERAL": {
+        const wave = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wave);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wave * 0.28, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_HAND, 0, 0, -wave);
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -wave * 0.28, 0);
+        }
+        break;
+      }
+      case "PUSH_FORWARD": {
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_ARM, -amp * 0.55 * eased, 0, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.85 * eased, 0, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, amp * 0.45 * eased, 0, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_ARM, -amp * 0.55 * eased, 0, 0);
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.85 * eased, 0, 0);
+        }
+        break;
+      }
+      case "PULL_INWARD": {
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, -amp * 0.75 * eased, amp * 0.35 * eased, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -amp * 0.75 * eased, -amp * 0.35 * eased, 0);
+        }
+        break;
+      }
+      case "VERTICAL_PUMP": {
+        const pump = Math.sin(strokePhase * Math.PI * cycles) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, pump, 0, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, pump * 0.4, 0, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, pump, 0, 0);
+        }
+        break;
+      }
+      case "DOUBLE_TAP": {
+        const tap = Math.abs(Math.sin(strokePhase * Math.PI * cycles)) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, tap, tap * 0.35, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, tap * 0.5, 0, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, tap * 0.4, -tap * 0.25, 0);
+        }
+        break;
+      }
+      case "SHAKE_NEGATE": {
+        const wag = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wag * 0.6, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wag);
+        break;
+      }
+      case "CIRCLE_SWEEP": {
+        const angle = strokePhase * Math.PI * 2 * cycles;
+        const sx = Math.cos(angle) * amp * strokeEnv;
+        const sy = Math.sin(angle) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, sy * 0.65, sx * 0.75, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, sy * 0.65, -sx * 0.75, 0);
+        }
+        break;
+      }
+      case "ALTERNATE_MARCH": {
+        const alt = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, alt, 0, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -alt, 0, 0);
+        }
+        break;
+      }
+      case "URGENT_SPREAD": {
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_ARM, 0, -amp * 0.75 * eased, -amp * 0.45 * eased);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.4 * eased, -amp * 0.45 * eased, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_ARM, 0, amp * 0.75 * eased, amp * 0.45 * eased);
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.4 * eased, amp * 0.45 * eased, 0);
+        }
+        break;
+      }
+      case "POINT_SCAN": {
+        const scan = (eased - 0.5) * 2 * amp;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, scan, 0);
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, scan * 0.35, 0);
+        if (twoHanded) {
+          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -scan * 0.4, 0);
+        }
+        break;
+      }
+      case "CURVE_ARC_J": {
+        // Menggambar lengkungan J (turun lalu melengkung ke dalam)
+        const down = Math.sin(strokePhase * Math.PI) * amp;
+        const hook = eased * amp * 0.8;
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, down, hook, 0);
+        break;
+      }
+      case "CURVE_ARC_Z": {
+        // Menggambar zigzag Z (kanan -> diagonal kiri-bawah -> kanan)
+        let zx = 0;
+        let zy = 0;
+        if (strokePhase < 0.33) {
+          zx = (strokePhase / 0.33 - 0.5) * amp;
+          zy = -amp * 0.35;
+        } else if (strokePhase < 0.66) {
+          const p = (strokePhase - 0.33) / 0.33;
+          zx = (0.5 - p) * amp;
+          zy = (-0.35 + p * 0.7) * amp;
+        } else {
+          const p = (strokePhase - 0.66) / 0.34;
+          zx = (-0.5 + p) * amp;
+          zy = amp * 0.35;
+        }
+        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, zy, zx, 0);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Memutar satu frame dari klip rekaman mocap JSON ke targetQuaternions.
+   */
+  private evaluateMocapClipFrame(clampedDelta: number, speed: number): void {
+    const clip = this.activeMocapClip;
+    if (!clip || clip.frames.length === 0) return;
+
+    const frames = clip.frames;
+    const totalDuration =
+      clip.duration ??
+      (frames[frames.length - 1].time > 0
+        ? frames[frames.length - 1].time
+        : frames.length / (clip.fps || 30));
+
+    this.mocapElapsed += clampedDelta * speed;
+    if (totalDuration > 0) {
+      if (clip.loop) {
+        this.mocapElapsed = this.mocapElapsed % totalDuration;
+      } else {
+        this.mocapElapsed = Math.min(this.mocapElapsed, totalDuration);
+      }
+    }
+
+    // Cari keyframe terdekat / interpolasi linear antar frame
+    let frameA = frames[0];
+    let frameB = frames[frames.length - 1];
+    for (let i = 0; i < frames.length - 1; i++) {
+      if (this.mocapElapsed >= frames[i].time && this.mocapElapsed <= frames[i + 1].time) {
+        frameA = frames[i];
+        frameB = frames[i + 1];
+        break;
+      }
+    }
+
+    const span = Math.max(0.0001, frameB.time - frameA.time);
+    const alpha =
+      frameA === frameB
+        ? 0
+        : Math.max(0, Math.min(1, (this.mocapElapsed - frameA.time) / span));
+
+    // 1. Jika klip berisi rotasi tulang langsung (quaternion 4-tuple atau euler 3-tuple)
+    if (frameA.bones) {
+      Object.entries(frameA.bones).forEach(([rawName, valA]) => {
+        const bone = this.bonesMap.get(rawName) || resolveBoneByAlias(rawName, Array.from(this.bonesMap.values()));
+        if (!bone) return;
+        const targetKey = this.primaryKeyByBone.get(bone) || (this.bonesMap.has(rawName) ? rawName : bone.name);
+        const restQ = this.restQuaternions.get(targetKey) || bone.quaternion;
+
+        const qA = new THREE.Quaternion();
+        if (valA.length === 4) {
+          qA.set(valA[0], valA[1], valA[2], valA[3]);
+        } else {
+          qA.copy(restQ).multiply(
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(valA[0], valA[1], valA[2], "XYZ"))
+          );
+        }
+
+        const valB = frameB.bones?.[rawName];
+        if (valB) {
+          const qB = new THREE.Quaternion();
+          if (valB.length === 4) {
+            qB.set(valB[0], valB[1], valB[2], valB[3]);
+          } else {
+            qB.copy(restQ).multiply(
+              new THREE.Quaternion().setFromEuler(new THREE.Euler(valB[0], valB[1], valB[2], "XYZ"))
+            );
+          }
+          qA.slerp(qB, alpha);
+        }
+
+        this.targetQuaternions.set(targetKey, qA);
+      });
+    }
+
+    // 2. Jika klip berisi landmark MediaPipe Holistic (MocapFrameData dari LiveMocapRecorder)
+    if (frameA.landmarks?.pose) {
+      const p = frameA.landmarks.pose;
+      const rDx = p.rightElbow.x - p.rightShoulder.x;
+      const rDy = p.rightElbow.y - p.rightShoulder.y;
+      const lDx = p.leftElbow.x - p.leftShoulder.x;
+      const lDy = p.leftElbow.y - p.leftShoulder.y;
+
+      const rPitch = Math.max(-1.6, Math.min(0.4, (rDy - 0.18) * 3.2));
+      const rYaw = Math.max(-0.8, Math.min(0.8, rDx * 2.5));
+      const lPitch = Math.max(-1.6, Math.min(0.4, (lDy - 0.18) * 3.2));
+      const lYaw = Math.max(-0.8, Math.min(0.8, lDx * 2.5));
+
+      const rArmRest = this.restQuaternions.get(RIAN_BONES.RIGHT_ARM);
+      const lArmRest = this.restQuaternions.get(RIAN_BONES.LEFT_ARM);
+      if (rArmRest) {
+        const dQ = this.computeCharacterDeltaLocal(
+          RIAN_BONES.RIGHT_ARM,
+          new THREE.Euler(rPitch, rYaw, 0, "YXZ")
+        );
+        this.targetQuaternions.set(RIAN_BONES.RIGHT_ARM, rArmRest.clone().multiply(dQ));
+      }
+      if (lArmRest) {
+        const dQ = this.computeCharacterDeltaLocal(
+          RIAN_BONES.LEFT_ARM,
+          new THREE.Euler(lPitch, lYaw, 0, "YXZ")
+        );
+        this.targetQuaternions.set(RIAN_BONES.LEFT_ARM, lArmRest.clone().multiply(dQ));
+      }
+
+      // Retarget fleksi pergelangan tangan dari siku->pergelangan
+      const rwDy = p.rightWrist.y - p.rightElbow.y;
+      const lwDy = p.leftWrist.y - p.leftElbow.y;
+      const rForeRest = this.restQuaternions.get(RIAN_BONES.RIGHT_FOREARM);
+      const lForeRest = this.restQuaternions.get(RIAN_BONES.LEFT_FOREARM);
+      if (rForeRest) {
+        const dQ = this.computeCharacterDeltaLocal(
+          RIAN_BONES.RIGHT_FOREARM,
+          new THREE.Euler(Math.max(-1.8, Math.min(0.2, (rwDy - 0.05) * 3.5)), 0, 0, "YXZ")
+        );
+        this.targetQuaternions.set(RIAN_BONES.RIGHT_FOREARM, rForeRest.clone().multiply(dQ));
+      }
+      if (lForeRest) {
+        const dQ = this.computeCharacterDeltaLocal(
+          RIAN_BONES.LEFT_FOREARM,
+          new THREE.Euler(Math.max(-1.8, Math.min(0.2, (lwDy - 0.05) * 3.5)), 0, 0, "YXZ")
+        );
+        this.targetQuaternions.set(RIAN_BONES.LEFT_FOREARM, lForeRest.clone().multiply(dQ));
+      }
+    }
+  }
+
+  /**
+   * Pembaruan per-frame menggunakan Multi-Keyframe Phrase Engine (Prep -> Stroke -> Hold -> Co-articulation),
+   * Quaternion Slerp teredam, Non-Manual Markers (NMM), micro-breathing, dan parallax.
    */
   public update(options: {
     deltaTime: number;
@@ -1112,392 +1991,158 @@ export class RianSkeletalController {
       isAnimating = true,
     } = options;
 
-    const clampedDelta = Math.min(deltaTime, 0.1);
+    const safeDelta = Number.isFinite(deltaTime) ? Math.max(0, Math.min(deltaTime, 0.1)) : 0.016;
+    const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
+    const safeClock = Number.isFinite(clockTime) ? clockTime : 0;
+    const safeDuration = Math.max(0.1, Number.isFinite(this.phraseDuration) ? this.phraseDuration : 1.25);
 
-    // 1. Damping rate halus untuk sendi tubuh (9.0 * delta)
-    const dampingBody = 1 - Math.exp(-9.0 * speed * clampedDelta);
+    // 1. Evaluasi Target Pose: Prioritaskan Rekaman Mocap jika aktif, else Multi-Phase BISINDO
+    if (this.activeMocapClip) {
+      if (isAnimating) {
+        this.evaluateMocapClipFrame(safeDelta, safeSpeed);
+      }
+    } else if (this.currentPhase !== "idle") {
+      if (isAnimating) {
+        this.phraseProgress += (safeDelta * safeSpeed) / safeDuration;
+        if (!Number.isFinite(this.phraseProgress)) {
+          this.phraseProgress = 0;
+        }
+        if (this.phraseProgress >= 1.0) {
+          if (this.signQueue.length > 0) {
+            const nextSign = this.signQueue.shift()!;
+            this.setTargetSign(nextSign);
+          } else {
+            // Ulangi siklus secara halus melalui co-articulation -> prep
+            this.phraseProgress = 0;
+            this.fromQuaternions.clear();
+            this.bonesMap.forEach((bone, key) => {
+              const curQ = this.currentQuaternions.get(key) || bone.quaternion;
+              this.fromQuaternions.set(
+                key,
+                this.isValidQuat(curQ) ? curQ.clone() : new THREE.Quaternion()
+              );
+            });
+          }
+        }
+      } else {
+        // Jika jeda/statis pada isyarat aktif, tampilkan puncak stroke agar bentuk tangan terbaca
+        this.phraseProgress = 0.7;
+      }
 
-    // Secondary motion: follow-through lag pergelangan tangan (laju slerp sedikit lebih santai ~7.2 * delta)
-    const dampingHand = 1 - Math.exp(-7.2 * speed * clampedDelta);
+      const u = Math.max(0, Math.min(1, Number.isFinite(this.phraseProgress) ? this.phraseProgress : 0));
+      if (u < 0.25) {
+        this.currentPhase = "prep";
+        const t = smoothstep01(u / 0.25);
+        this.bonesMap.forEach((_b, key) => {
+          const a = this.fromQuaternions.get(key) || this.restQuaternions.get(key);
+          const b = this.prepQuaternions.get(key) || this.restQuaternions.get(key);
+          if (this.isValidQuat(a) && this.isValidQuat(b)) {
+            const q = this.tmpQuatC.copy(a).slerp(b, t).clone();
+            if (this.isValidQuat(q)) this.targetQuaternions.set(key, q);
+          }
+        });
+      } else if (u < 0.65) {
+        this.currentPhase = "stroke";
+        const t = cubicEaseOut((u - 0.25) / 0.40);
+        this.bonesMap.forEach((_b, key) => {
+          const a = this.prepQuaternions.get(key) || this.restQuaternions.get(key);
+          const b = this.strokeQuaternions.get(key) || this.restQuaternions.get(key);
+          if (this.isValidQuat(a) && this.isValidQuat(b)) {
+            const q = this.tmpQuatC.copy(a).slerp(b, t).clone();
+            if (this.isValidQuat(q)) this.targetQuaternions.set(key, q);
+          }
+        });
+      } else if (u < 0.85) {
+        this.currentPhase = "hold";
+        // Intentional hold di puncak stroke agar bentuk jari terbaca jelas
+        this.bonesMap.forEach((_b, key) => {
+          const b = this.strokeQuaternions.get(key) || this.restQuaternions.get(key);
+          if (this.isValidQuat(b)) {
+            this.targetQuaternions.set(key, b.clone());
+          }
+        });
+      } else {
+        this.currentPhase = "coarticulation";
+        const t = smoothstep01((u - 0.85) / 0.15);
+        this.bonesMap.forEach((_b, key) => {
+          const a = this.strokeQuaternions.get(key) || this.restQuaternions.get(key);
+          const b = this.coartQuaternions.get(key) || this.restQuaternions.get(key);
+          if (this.isValidQuat(a) && this.isValidQuat(b)) {
+            const q = this.tmpQuatC.copy(a).slerp(b, t).clone();
+            if (this.isValidQuat(q)) this.targetQuaternions.set(key, q);
+          }
+        });
+      }
+    }
 
-    // Slerp semua tulang ke target rotasi
-    // Gunakan Set untuk mencegah pemrosesan ganda jika sebuah bone dipetakan ke lebih dari satu alias
-    const processedBones = new Set<THREE.Bone>();
+    // 2. Damping slerp halus untuk seluruh sendi (iterasi via primaryKeyByBone agar bebas shadowing alias)
+    const dampingBody = 1 - Math.exp(-11.0 * safeSpeed * safeDelta);
+    const dampingHand = 1 - Math.exp(-8.5 * safeSpeed * safeDelta);
 
-    this.bonesMap.forEach((bone, key) => {
-      if (processedBones.has(bone)) return;
-      processedBones.add(bone);
-
+    this.primaryKeyByBone.forEach((key, bone) => {
       const currentQ = this.currentQuaternions.get(key);
       const targetQ = this.targetQuaternions.get(key);
-
-      if (!currentQ || !targetQ) return;
+      if (!this.isValidQuat(currentQ) || !this.isValidQuat(targetQ)) return;
 
       if (key === RIAN_BONES.RIGHT_HAND) {
-        // Terapkan follow-through lag pada pergelangan tangan kanan
-        this.rightHandLagQ.slerp(targetQ, dampingHand);
-        currentQ.slerp(this.rightHandLagQ, dampingBody);
+        if (this.isValidQuat(this.rightHandLagQ)) {
+          this.rightHandLagQ.slerp(targetQ, dampingHand);
+          currentQ.slerp(this.rightHandLagQ, dampingBody);
+        } else {
+          currentQ.slerp(targetQ, dampingBody);
+        }
       } else if (key === RIAN_BONES.LEFT_HAND) {
-        // Terapkan follow-through lag pada pergelangan tangan kiri
-        this.leftHandLagQ.slerp(targetQ, dampingHand);
-        currentQ.slerp(this.leftHandLagQ, dampingBody);
+        if (this.isValidQuat(this.leftHandLagQ)) {
+          this.leftHandLagQ.slerp(targetQ, dampingHand);
+          currentQ.slerp(this.leftHandLagQ, dampingBody);
+        } else {
+          currentQ.slerp(targetQ, dampingBody);
+        }
       } else {
         currentQ.slerp(targetQ, dampingBody);
       }
 
-      bone.quaternion.copy(currentQ);
+      if (this.isValidQuat(currentQ)) {
+        bone.quaternion.copy(currentQ);
+      }
     });
 
-    // 2. Responsivitas Mouse / Touch Parallax Halus (Peredaman Lerp Faktor 0.05 per frame)
-    const lerpFactor = Math.min(1.0, 0.05 * 60 * clampedDelta);
-    this.currentParallax.x += (mouseParallax.x - this.currentParallax.x) * lerpFactor;
-    this.currentParallax.y += (mouseParallax.y - this.currentParallax.y) * lerpFactor;
+    // 3. Responsivitas Mouse / Touch Parallax Halus (Character-Space, terkalibrasi Tripo3D)
+    const px = Number.isFinite(mouseParallax.x) ? mouseParallax.x : 0;
+    const py = Number.isFinite(mouseParallax.y) ? mouseParallax.y : 0;
+    const lerpFactor = Math.min(1.0, 0.05 * 60 * safeDelta);
+    this.currentParallax.x += (px - this.currentParallax.x) * lerpFactor;
+    this.currentParallax.y += (py - this.currentParallax.y) * lerpFactor;
 
-    const headBone = this.bonesMap.get(RIAN_BONES.HEAD);
-    const neckBone = this.bonesMap.get(RIAN_BONES.NECK);
-    const spine2Bone = this.bonesMap.get(RIAN_BONES.SPINE2);
+    this.applyCharacterOverlay(
+      RIAN_BONES.HEAD,
+      -this.currentParallax.y * 0.16,
+      this.currentParallax.x * 0.24,
+      0
+    );
+    this.applyCharacterOverlay(
+      RIAN_BONES.NECK,
+      -this.currentParallax.y * 0.07,
+      this.currentParallax.x * 0.11,
+      0
+    );
+    this.applyCharacterOverlay(RIAN_BONES.SPINE2, 0, this.currentParallax.x * 0.04, 0);
 
-    if (headBone) {
-      const targetYaw = this.currentParallax.x * 0.26;
-      const targetPitch = -this.currentParallax.y * 0.18;
-      const parallaxEuler = new THREE.Euler(targetPitch, targetYaw, 0, "YXZ");
-      headBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(parallaxEuler));
-    }
-
-    if (neckBone) {
-      const neckEuler = new THREE.Euler(
-        -this.currentParallax.y * 0.08,
-        this.currentParallax.x * 0.12,
-        0,
-        "YXZ"
-      );
-      neckBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(neckEuler));
-    }
-
-    if (spine2Bone) {
-      const spineEuler = new THREE.Euler(0, this.currentParallax.x * 0.05, 0, "XYZ");
-      spine2Bone.quaternion.multiply(new THREE.Quaternion().setFromEuler(spineEuler));
-    }
-
-    // 3. Sistem Idle Organik (Pernapasan & Posisi Rileks)
-    // Siklus napas alami menggunakan Math.sin(clockTime * 1.8)
+    // 4. Micro-Breathing Organik (relatif terhadap restPose, tidak menggeser Hips dari lantai)
     if (enableBreathing) {
-      const spine1Bone = this.bonesMap.get(RIAN_BONES.SPINE1);
-      const spine2Bone = this.bonesMap.get(RIAN_BONES.SPINE2);
-      const rightShoulder = this.bonesMap.get(RIAN_BONES.RIGHT_SHOULDER);
-      const leftShoulder = this.bonesMap.get(RIAN_BONES.LEFT_SHOULDER);
-      const hipsBone = this.bonesMap.get(RIAN_BONES.HIPS);
+      const breathWave = Math.sin(safeClock * 1.8);
+      this.applyCharacterOverlay(RIAN_BONES.SPINE1, breathWave * 0.016, 0, 0);
+      this.applyCharacterOverlay(RIAN_BONES.SPINE2, breathWave * 0.010, 0, 0);
 
-      const breathWave = Math.sin(clockTime * 1.8);
-
-      // Dada naik-turun dan membusung mikro
-      const chestPitch = breathWave * 0.02;
-      const chestEuler = new THREE.Euler(chestPitch, 0, 0, "XYZ");
-      const chestQ = new THREE.Quaternion().setFromEuler(chestEuler);
-
-      if (spine1Bone) {
-        spine1Bone.quaternion.multiply(chestQ);
-      }
-      if (spine2Bone) {
-        const subtlePitch = new THREE.Euler(breathWave * 0.012, 0, 0, "XYZ");
-        spine2Bone.quaternion.multiply(new THREE.Quaternion().setFromEuler(subtlePitch));
-      }
-
-      // Bahu terangkat halus mengikuti tarikan napas
       const shoulderLift = Math.max(0, breathWave) * 0.008;
-      if (rightShoulder) {
-        const rShoulderEuler = new THREE.Euler(0, 0, shoulderLift, "XYZ");
-        rightShoulder.quaternion.multiply(new THREE.Quaternion().setFromEuler(rShoulderEuler));
-      }
-      if (leftShoulder) {
-        const lShoulderEuler = new THREE.Euler(0, 0, -shoulderLift, "XYZ");
-        leftShoulder.quaternion.multiply(new THREE.Quaternion().setFromEuler(lShoulderEuler));
-      }
-
-      // Mikro pergeseran vertikal pinggul
-      if (hipsBone) {
-        hipsBone.position.y = 0.95 + breathWave * 0.002;
-      }
+      this.applyCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -shoulderLift);
+      this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, shoulderLift);
     }
 
-    // 4. Ayunan Dinamis Transisi Antar-Kata (Anticipation & Arced Stroke di Signing Space)
-    if (this.transitionTimer > 0) {
-      this.transitionTimer = Math.max(0, this.transitionTimer - clampedDelta * speed);
-    }
-    const transitionWave =
-      this.transitionTimer > 0
-        ? Math.sin((this.transitionTimer / 0.45) * Math.PI)
-        : 0;
-
-    if (transitionWave > 0) {
-      const rForeArm = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-      const rHand = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-      const lForeArm = this.bonesMap.get(RIAN_BONES.LEFT_FOREARM);
-      const lHand = this.bonesMap.get(RIAN_BONES.LEFT_HAND);
-
-      const arcPitch = transitionWave * 0.16;
-      const arcRoll = transitionWave * 0.12;
-
-      if (rForeArm) {
-        rForeArm.quaternion.multiply(
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(arcPitch, 0, arcRoll, "XYZ"))
-        );
-      }
-      if (rHand) {
-        rHand.quaternion.multiply(
-          new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(arcPitch * 0.7, arcRoll, -arcRoll * 0.6, "XYZ")
-          )
-        );
-      }
-      if (lForeArm) {
-        lForeArm.quaternion.multiply(
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(arcPitch * 0.7, 0, -arcRoll * 0.7, "XYZ"))
-        );
-      }
-      if (lHand) {
-        lHand.quaternion.multiply(
-          new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(arcPitch * 0.5, -arcRoll * 0.8, arcRoll * 0.5, "XYZ")
-          )
-        );
-      }
-    }
-
-    // 5. Dinamika Gestur Berkelanjutan (Lambaian Tangan, Dorongan Terima Kasih, Hentakan Jempol, Pulsa Isyarat di Signing Space)
-    if (isAnimating) {
-      const lowerSign = (this.activeSignKey || "").toLowerCase().replace(/[-_ ]/g, "_");
-
-      if (
-        lowerSign === "halo" ||
-        lowerSign.includes("halo") ||
-        lowerSign.includes("sapa") ||
-        lowerSign.includes("pagi") ||
-        lowerSign.includes("siang") ||
-        lowerSign.includes("sore") ||
-        lowerSign.includes("malam")
-      ) {
-        // Melambai nyata bolak-balik di samping pelipis/kepala (sinusoidal Math.sin(clockTime * 8) * 0.32)
-        const rightHandBone = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        const rightForeArmBone = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-
-        if (rightHandBone) {
-          const waveAngle = Math.sin(clockTime * 8.0 * speed) * 0.32;
-          const pitchAngle = Math.cos(clockTime * 8.0 * speed) * 0.10;
-          const waveEuler = new THREE.Euler(pitchAngle, 0, waveAngle, "XYZ");
-          rightHandBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(waveEuler));
-        }
-        if (rightForeArmBone) {
-          const swayAngle = Math.sin(clockTime * 8.0 * speed) * 0.08;
-          const swayEuler = new THREE.Euler(0, swayAngle, 0, "XYZ");
-          rightForeArmBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(swayEuler));
-        }
-      } else if (
-        lowerSign === "terima_kasih" ||
-        lowerSign.includes("terima") ||
-        lowerSign.includes("kasih") ||
-        lowerSign.includes("makasih")
-      ) {
-        // Transisi dorongan tangan kanan dari dagu/mulut ke depan-bawah menuju lawan bicara
-        const rightForeArmBone = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const rightHandBone = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        const headBone = this.bonesMap.get(RIAN_BONES.HEAD);
-        const pushWave = Math.sin(clockTime * 4.2 * speed);
-
-        if (rightForeArmBone) {
-          const pushAngle = pushWave * 0.18;
-          rightForeArmBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(pushAngle, 0, pushAngle * 0.06, "XYZ"))
-          );
-        }
-        if (rightHandBone) {
-          const handPitch = pushWave * 0.14;
-          rightHandBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(handPitch, 0, 0, "XYZ"))
-          );
-        }
-        if (headBone) {
-          const bowAngle = Math.max(0, pushWave) * 0.09;
-          headBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(bowAngle, 0, 0, "XYZ"))
-          );
-        }
-      } else if (
-        lowerSign === "bisa" ||
-        lowerSign.includes("bisa") ||
-        lowerSign.includes("pasti") ||
-        lowerSign.includes("jempol")
-      ) {
-        // Hentakan mantap ke bawah dengan acungan jempol tegak dan anggukan kepala tegas
-        const headBone = this.bonesMap.get(RIAN_BONES.HEAD);
-        const rightForeArmBone = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const rightHandBone = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-
-        const pumpSine = Math.sin(clockTime * 4.5 * speed);
-        if (headBone) {
-          const nodAngle = Math.max(0, pumpSine) * 0.10;
-          headBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(nodAngle, 0, 0, "XYZ"))
-          );
-        }
-        if (rightForeArmBone) {
-          const pumpAngle = pumpSine * 0.18;
-          rightForeArmBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(pumpAngle, 0, 0, "XYZ"))
-          );
-        }
-        if (rightHandBone) {
-          const pumpRoll = pumpSine * 0.08;
-          rightHandBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pumpRoll, 0, "XYZ"))
-          );
-        }
-      } else if (
-        lowerSign === "salam" ||
-        lowerSign === "tolong" ||
-        lowerSign === "bantuan" ||
-        lowerSign.includes("salam") ||
-        lowerSign.includes("tolong") ||
-        lowerSign.includes("bantu")
-      ) {
-        // Kedua tangan terangkat di depan dada berdenyut lembut menengadah
-        const rForeArm = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const lForeArm = this.bonesMap.get(RIAN_BONES.LEFT_FOREARM);
-        const offeringPulse = Math.sin(clockTime * 3.5 * speed) * 0.08;
-        const offerSway = Math.cos(clockTime * 3.5 * speed) * 0.05;
-
-        if (rForeArm) {
-          rForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(offeringPulse, 0, offerSway, "XYZ"))
-          );
-        }
-        if (lForeArm) {
-          lForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(offeringPulse, 0, -offerSway, "XYZ"))
-          );
-        }
-      } else if (
-        lowerSign === "satu" ||
-        lowerSign === "paham" ||
-        lowerSign === "isyarat" ||
-        lowerSign.includes("satu") ||
-        lowerSign.includes("paham") ||
-        lowerSign.includes("isyarat") ||
-        lowerSign.includes("poin") ||
-        lowerSign.includes("telunjuk")
-      ) {
-        // Telunjuk tegak mengarah ke atas di depan dada dengan penegasan ritmik
-        const rHand = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        const rForeArm = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const pointPulse = Math.sin(clockTime * 4.2 * speed) * 0.09;
-
-        if (rHand) {
-          rHand.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, pointPulse, 0, "XYZ"))
-          );
-        }
-        if (rForeArm) {
-          rForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(pointPulse * 0.7, 0, 0, "XYZ"))
-          );
-        }
-      } else if (
-        lowerSign === "pemetaan" ||
-        lowerSign === "komunitas" ||
-        lowerSign.includes("peta") ||
-        lowerSign.includes("wilayah") ||
-        lowerSign.includes("komunitas")
-      ) {
-        // Kedua tangan menyapu ke samping dan saling membuka di depan dada
-        const rHand = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        const lHand = this.bonesMap.get(RIAN_BONES.LEFT_HAND);
-        const rForeArm = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const lForeArm = this.bonesMap.get(RIAN_BONES.LEFT_FOREARM);
-        const mapSweep = Math.sin(clockTime * 3.5 * speed) * 0.14;
-
-        if (rHand) {
-          rHand.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, mapSweep, -mapSweep * 0.4, "XYZ"))
-          );
-        }
-        if (lHand) {
-          lHand.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -mapSweep, mapSweep * 0.4, "XYZ"))
-          );
-        }
-        if (rForeArm) {
-          rForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, mapSweep * 0.5, 0, "XYZ"))
-          );
-        }
-        if (lForeArm) {
-          lForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -mapSweep * 0.5, 0, "XYZ"))
-          );
-        }
-      } else if (lowerSign === "tidak" || lowerSign.includes("tidak") || lowerSign.includes("bukan")) {
-        const headBone = this.bonesMap.get(RIAN_BONES.HEAD);
-        const rightHandBone = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        if (headBone) {
-          const shakeAngle = Math.sin(clockTime * 5.2 * speed) * 0.11;
-          headBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, shakeAngle, 0, "XYZ"))
-          );
-        }
-        if (rightHandBone) {
-          const wagAngle = Math.sin(clockTime * 5.8 * speed) * 0.16;
-          rightHandBone.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, wagAngle, "XYZ"))
-          );
-        }
-      } else if (
-        lowerSign !== "neutral" &&
-        lowerSign !== "idle" &&
-        lowerSign !== "pause" &&
-        lowerSign !== "istirahat"
-      ) {
-        // Conversational Explaining Sign: kedua tangan bergerak membuka-menutup luwes mengikuti irama pengucapan kata
-        const rForeArm = this.bonesMap.get(RIAN_BONES.RIGHT_FOREARM);
-        const rHand = this.bonesMap.get(RIAN_BONES.RIGHT_HAND);
-        const lForeArm = this.bonesMap.get(RIAN_BONES.LEFT_FOREARM);
-        const lHand = this.bonesMap.get(RIAN_BONES.LEFT_HAND);
-        const rIndex = this.bonesMap.get(RIAN_BONES.RIGHT_INDEX_1);
-        const rMiddle = this.bonesMap.get(RIAN_BONES.RIGHT_MIDDLE_1);
-
-        const rhythm = Math.sin(clockTime * 3.8 * speed);
-        const rhythmCos = Math.cos(clockTime * 3.8 * speed);
-
-        if (rForeArm) {
-          rForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(rhythm * 0.10, rhythm * 0.06, rhythmCos * 0.08, "XYZ"))
-          );
-        }
-        if (rHand) {
-          rHand.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(rhythmCos * 0.12, rhythm * 0.08, 0, "XYZ"))
-          );
-        }
-        if (lForeArm) {
-          lForeArm.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(-rhythm * 0.08, -rhythm * 0.05, -rhythmCos * 0.06, "XYZ"))
-          );
-        }
-        if (lHand) {
-          lHand.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(-rhythmCos * 0.10, -rhythm * 0.06, 0, "XYZ"))
-          );
-        }
-        if (rIndex) {
-          rIndex.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(rhythm * 0.10, 0, 0, "XYZ"))
-          );
-        }
-        if (rMiddle) {
-          rMiddle.quaternion.multiply(
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(rhythm * 0.08, 0, 0, "XYZ"))
-          );
-        }
-      }
+    // 5. Non-Manual Markers (NMM) & Artikulasi Stroke BISINDO
+    if (isAnimating && !this.activeMocapClip && this.currentPhase !== "idle") {
+      this.applyNonManualMarkers(this.phraseProgress, safeSpeed);
+      this.applyStrokeArticulation(this.phraseProgress);
     }
   }
 

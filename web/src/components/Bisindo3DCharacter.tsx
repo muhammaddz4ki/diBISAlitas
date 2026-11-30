@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import { Play, Pause, RotateCcw, Sparkles } from "lucide-react";
@@ -27,6 +27,9 @@ export interface Bisindo3DCharacterProps {
   activeFrameUrl?: string;       // Override frame visual langsung dari hook sequence player
   highlightText?: string;        // Kata/huruf aktif yang sedang disorot di subtitle
   subtitle?: string;             // Deskripsi atau ejaan kata
+  fingerspellingWord?: string;   // Kata OOV yang sedang dieja A-Z
+  fingerspellingIndex?: number;  // Indeks huruf aktif dalam ejaan jari
+  sentenceType?: "statement" | "question" | "urgent";
   showControls?: boolean;        // Tampilkan bilah kontrol Play/Pause/Replay/Speed
   isPlaying?: boolean;
   onPlay?: () => void;
@@ -82,6 +85,9 @@ export default function Bisindo3DCharacter({
   activeFrameUrl,
   highlightText,
   subtitle,
+  fingerspellingWord,
+  fingerspellingIndex,
+  sentenceType = "statement",
   showControls = false,
   isPlaying = false,
   onPlay,
@@ -212,6 +218,11 @@ export default function Bisindo3DCharacter({
     return "none";
   };
 
+  const handleWebGLError = useCallback(() => {
+    setWebGLError(true);
+    setCurrentRenderMode("2.5d");
+  }, []);
+
   const is3DActive =
     currentRenderMode === "3d" &&
     !webGLError &&
@@ -233,15 +244,13 @@ export default function Bisindo3DCharacter({
           <Rian3DCanvas
             key="rian-3d-skeletal-canvas"
             currentSign={activeSign}
+            sentenceType={sentenceType}
             isAnimating={isAnimating}
             speed={speed}
             jacketColor={jacketColor}
             enableParallax={true}
             enableBreathing={true}
-            onError={() => {
-              setWebGLError(true);
-              setCurrentRenderMode("2.5d");
-            }}
+            onError={handleWebGLError}
           />
         ) : (
           /* Fallback 2.5D Clay Parallax */
@@ -296,16 +305,37 @@ export default function Bisindo3DCharacter({
       </div>
 
       {/* Indikator Sorot Teks Real-Time (Live Highlight Subtitle) */}
-      {(highlightText || subtitle) && (
+      {(highlightText || subtitle || fingerspellingWord) && (
         <div className="w-full mt-2 px-3 py-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md rounded-2xl border border-slate-200/60 dark:border-slate-800 shadow-sm flex flex-col items-center text-center z-20">
-          {highlightText && (
+          {fingerspellingWord ? (
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mb-0.5">
               <Sparkles className="w-3 h-3 text-[#1B9981]" />
-              <span>Gerakan Isyarat:</span>
-              <span className="px-2 py-0.5 rounded-full bg-[#1B9981]/15 text-[#1B9981] font-black text-sm">
-                {highlightText}
+              <span>Ejaan Jari:</span>
+              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1B9981]/10 text-slate-700 text-xs">
+                {fingerspellingWord.toUpperCase().split("").map((ch, idx) => (
+                  <span
+                    key={`${ch}-${idx}`}
+                    className={
+                      idx === fingerspellingIndex
+                        ? "font-black text-[#1B9981] scale-110 underline underline-offset-2"
+                        : "font-medium text-slate-400"
+                    }
+                  >
+                    {ch}
+                  </span>
+                ))}
               </span>
             </div>
+          ) : (
+            highlightText && (
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mb-0.5">
+                <Sparkles className="w-3 h-3 text-[#1B9981]" />
+                <span>Gerakan Isyarat:</span>
+                <span className="px-2 py-0.5 rounded-full bg-[#1B9981]/15 text-[#1B9981] font-black text-sm">
+                  {highlightText}
+                </span>
+              </div>
+            )
           )}
           {subtitle && (
             <p className="text-[12px] text-slate-600 dark:text-slate-400 font-medium line-clamp-1">
