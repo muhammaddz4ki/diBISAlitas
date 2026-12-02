@@ -1,21 +1,29 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import { AlertTriangle, Compass, ArrowLeft, ArrowRight, ArrowUp, Bluetooth } from "lucide-react";
+import {
+  AlertTriangle,
+  Compass,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  OctagonAlert,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { useBijalanCamera } from "../hooks/useBijalanCamera";
-import { useBijalanDetection } from "../hooks/useBijalanDetection";
+import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
-import { useBluetoothDistanceSensor } from "../hooks/useBluetoothDistanceSensor";
-import { computeBijalanGuidance } from "../utils/bijalanYoloInference";
 
 export default function BijalanCameraDetector() {
-  const { videoRef, canvasRef, startCamera, stopCamera } = useBijalanCamera();
-  const { detections, isModelLoading, detectFrame } = useBijalanDetection(videoRef);
-  const { speakDetections, cancelTTS, baseSpeed, setBaseSpeed } = useBijalanTTS();
-  const { distanceCm, isConnected, isConnecting, errorMessage, connect, disconnect } = useBluetoothDistanceSensor();
-  const animationFrameId = useRef<number>(0);
+  const { videoRef, startCamera, stopCamera } = useBijalanCamera();
+  const { dinoResult, isModelLoading, loadError, detectDinoFrame } = useBijalanDinoDetection(videoRef, true);
+  const { speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute } =
+    useBijalanTTS();
 
-  // Mulai kamera saat komponen dimount
+  const animationFrameId = useRef<number>(0);
+  const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
+
   useEffect(() => {
     startCamera();
     return () => {
@@ -27,13 +35,12 @@ export default function BijalanCameraDetector() {
     };
   }, [startCamera, stopCamera, cancelTTS]);
 
-  // Main loop untuk deteksi dan render
   useEffect(() => {
     if (isModelLoading) return;
 
     const renderLoop = () => {
-      if (canvasRef.current && videoRef.current) {
-        detectFrame(canvasRef.current);
+      if (dinoWorkCanvasRef.current && videoRef.current) {
+        detectDinoFrame(dinoWorkCanvasRef.current);
       }
       animationFrameId.current = requestAnimationFrame(renderLoop);
     };
@@ -44,197 +51,156 @@ export default function BijalanCameraDetector() {
         cancelAnimationFrame(animationFrameId.current);
       }
     };
-  }, [isModelLoading, detectFrame, canvasRef, videoRef]);
+  }, [isModelLoading, detectDinoFrame, videoRef]);
 
-  // Handle TTS dan Fusi Sensor Jarak (termasuk pemicu fail-safe)
   useEffect(() => {
-    if (detections.length > 0 || (distanceCm !== null && distanceCm < 80)) {
-      speakDetections(detections, distanceCm);
+    if (dinoResult) {
+      speakDinoGuidance(dinoResult);
     }
-  }, [detections, distanceCm, speakDetections]);
+  }, [dinoResult, speakDinoGuidance]);
+
+  const speedLabel = baseSpeed < 0.95 ? "Pelan" : baseSpeed > 1.2 ? "Cepat" : "Normal";
+  const cycleSpeed = () => {
+    if (baseSpeed < 0.95) setBaseSpeed(1.05);
+    else if (baseSpeed <= 1.2) setBaseSpeed(1.3);
+    else setBaseSpeed(0.85);
+  };
+
+  const res = dinoResult;
+  const level: 0 | 1 | 2 = res?.hazardLevel ?? 0;
+  const accent = level === 2 ? "#E11D48" : level === 1 ? "#D97706" : "#059669";
+
+  const title = res?.headline ?? "Memindai Jalur Depan...";
+  const spokenSubtitle = res?.subtitle ?? "Arahkan kamera ke depan, panduan suara akan aktif otomatis.";
+
+  const ActionIcon =
+    res?.recommendedAction === "berhenti"
+      ? OctagonAlert
+      : res?.recommendedAction === "geser_kiri"
+      ? ArrowLeft
+      : res?.recommendedAction === "geser_kanan"
+      ? ArrowRight
+      : ArrowUp;
 
   return (
-    <div className="relative w-full h-[60vh] bg-black rounded-3xl overflow-hidden shadow-2xl ring-4 ring-[#00B894]/20 flex flex-col justify-center items-center">
-      {/* Video Stream (Tanpa Mirror) */}
+    <div className="relative w-full h-[64vh] min-h-[430px] bg-slate-950 rounded-3xl overflow-hidden shadow-2xl ring-4 ring-[#00B894]/25 flex flex-col justify-center items-center">
+      {/* Video Stream Kamera Utama */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted
-        aria-label="Kamera deteksi rintangan BiJALAN sedang aktif"
+        aria-label="Kamera pemandu jalan BiJALAN aktif"
         className="absolute w-full h-full object-cover"
       />
 
-      {/* Hidden Canvas untuk Inference */}
-      <canvas
-        ref={canvasRef}
-        width={640}
-        height={640}
-        className="hidden"
-      />
+      {/* Canvas Tersembunyi untuk Inferensi Full DINOv2 */}
+      <canvas ref={dinoWorkCanvasRef} width={252} height={252} className="hidden" />
 
-      {/* Bounding Box Overlay Canvas (Bisa pakai div overlay, kita pakai div absolute untuk responsivitas) */}
-      <div className="absolute inset-0 pointer-events-none">
-        {detections.map((det, index) => {
-          const [xc, yc, w, h] = det.box;
-          const left = ((xc - w / 2) / 640) * 100;
-          const top = ((yc - h / 2) / 640) * 100;
-          const width = (w / 640) * 100;
-          const height = (h / 640) * 100;
-          
-          return (
-            <div
-              key={`${det.classId}-${index}`}
-              className="absolute border-4 border-yellow-400 rounded-lg shadow-lg flex flex-col items-center justify-end"
-              style={{
-                left: `${left}%`,
-                top: `${top}%`,
-                width: `${width}%`,
-                height: `${height}%`,
-              }}
-            >
-              <div className="bg-yellow-400 text-black font-bold text-xs md:text-sm px-2 py-1 rounded-t-lg -translate-y-full absolute top-0 w-max max-w-[200px] text-center truncate">
-                {det.label.toUpperCase()} {(det.score * 100).toFixed(0)}%
-              </div>
-            </div>
-          );
-        })}
+      {/* Kontrol Suara Aksesibel (Kanan Atas, Tombol Besar >= 44px) */}
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={cycleSpeed}
+          aria-label={`Kecepatan suara saat ini ${speedLabel}. Ketuk untuk mengubah.`}
+          className="min-h-[44px] px-3.5 rounded-2xl bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
+        >
+          Suara: {speedLabel}
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-pressed={isMuted}
+          aria-label={isMuted ? "Aktifkan panduan suara" : "Bisukan panduan suara"}
+          title={isMuted ? "Aktifkan suara" : "Bisukan suara"}
+          className={`w-11 h-11 rounded-2xl flex items-center justify-center border backdrop-blur-md shadow-lg active:scale-95 transition ${
+            isMuted
+              ? "bg-rose-600/95 text-white border-rose-300"
+              : "bg-emerald-600/95 text-white border-emerald-300"
+          }`}
+        >
+          {isMuted ? (
+            <VolumeX className="w-5 h-5" aria-hidden="true" />
+          ) : (
+            <Volume2 className="w-5 h-5" aria-hidden="true" />
+          )}
+        </button>
       </div>
 
+      {/* Loading State Aksesibel */}
       {isModelLoading && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-md z-10">
-          <div className="w-12 h-12 border-4 border-[#00B894]/30 border-t-[#00B894] rounded-full animate-spin mb-4"></div>
-          <p className="text-white font-semibold tracking-wide">
-            Menyiapkan AI BiJALAN...
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/85 backdrop-blur-md z-30 px-6 text-center"
+        >
+          <div className="w-12 h-12 border-4 border-[#00B894]/30 border-t-[#00B894] rounded-full animate-spin mb-4" />
+          <p className="text-white font-bold tracking-wide text-base">
+            Menyiapkan Pemandu Jalan AI...
+          </p>
+          <p className="text-slate-300 text-xs mt-1.5 max-w-xs">
+            Mohon tunggu sebentar, kamera dan panduan suara sedang diaktifkan.
           </p>
         </div>
       )}
 
-      {/* Tombol Hubungkan Sensor Fisik BLE */}
-      <div className="absolute top-4 left-4 z-20">
-        <button
-          onClick={isConnected ? disconnect : connect}
-          disabled={isConnecting}
-          className={`px-3 py-2 rounded-2xl flex items-center gap-2 text-xs font-bold transition-all shadow-lg backdrop-blur-md border ${
-            isConnected
-              ? "bg-emerald-600/90 text-white border-emerald-400"
-              : "bg-white/85 text-slate-800 border-white/60 hover:bg-white"
-          }`}
-          aria-label={
-            isConnected
-              ? `Sensor jarak terhubung, jarak ${distanceCm ?? "--"} cm. Klik untuk memutuskan.`
-              : "Hubungkan modul sensor jarak fisik Bluetooth."
-          }
+      {/* Pesan Error */}
+      {loadError && (
+        <div
+          role="alert"
+          className="absolute top-20 left-4 right-4 z-30 bg-rose-700 text-white text-sm font-bold p-3.5 rounded-2xl shadow-xl"
         >
-          <Bluetooth
-            className={`w-4 h-4 ${
-              isConnected ? "text-white animate-pulse" : "text-[#2a9d8f]"
-            }`}
-          />
-          <span>
-            {isConnecting
-              ? "Mencari..."
-              : isConnected
-              ? distanceCm !== null
-                ? `${distanceCm} cm`
-                : "Sensor Aktif"
-              : "Sensor BLE"}
-          </span>
-        </button>
-      </div>
-
-      {/* Slider Kecepatan Suara */}
-      <div className="absolute top-4 right-4 z-20">
-        <div className="bg-white/80 backdrop-blur-md px-4 py-3 rounded-2xl shadow-lg flex flex-col gap-2 items-center border border-white/50">
-          <span className="text-[10px] font-bold text-slate-800 uppercase tracking-wider">
-            Kecepatan Suara: {baseSpeed.toFixed(1)}x
-          </span>
-          <input 
-            type="range" 
-            min="0.5" 
-            max="2.0" 
-            step="0.1" 
-            value={baseSpeed} 
-            onChange={(e) => setBaseSpeed(parseFloat(e.target.value))} 
-            className="w-24 accent-[#00B894] cursor-pointer" 
-          />
+          Gagal memuat AI: {loadError}
         </div>
-      </div>
+      )}
 
-      {/* HUD Panduan (rintangan prioritas + arah + level jarak) */}
-      {!isModelLoading && (() => {
-        const g = computeBijalanGuidance(detections);
-        
-        // Cek apakah ada pemicu fail safe (sensor fisik < 80cm tapi visi belum deteksi)
-        const isFailSafe = !g.hasObstacle && distanceCm !== null && distanceCm < 80;
-
-        const effectiveHasObstacle = g.hasObstacle || isFailSafe;
-        const effectiveLevel = isFailSafe 
-          ? 2 
-          : (g.hasObstacle && g.direction === "depan" && distanceCm !== null)
-            ? (distanceCm < 80 ? 2 : distanceCm < 180 ? 1 : 0)
-            : g.level;
-
-        const accent = !effectiveHasObstacle
-          ? "#00B894"
-          : effectiveLevel === 2
-            ? "#F43F5E"
-            : effectiveLevel === 1
-              ? "#F59E0B"
-              : "#00B894";
-
-        const title = isFailSafe
-          ? "Rintangan Dekat!"
-          : g.hasObstacle
-            ? g.label.charAt(0).toUpperCase() + g.label.slice(1)
-            : "Rute Aman";
-
-        const jarak = effectiveLevel === 2 ? "Sangat dekat" : effectiveLevel === 1 ? "Dekat" : "Terpantau";
-        
-        let subtitle = "Kamera aktif memindai lingkungan.";
-        if (isFailSafe) {
-          subtitle = `Sensor mendeteksi halangan ${distanceCm} cm di depan.`;
-        } else if (g.hasObstacle) {
-          if (g.direction === "depan" && distanceCm !== null) {
-            subtitle = `${(distanceCm / 100).toFixed(1).replace(".", ",")} meter (ToF) · di depan`;
-          } else {
-            subtitle = `${jarak} · di ${g.direction}`;
-          }
-        }
-
-        const Arrow = isFailSafe ? ArrowUp : g.direction === "kiri" ? ArrowLeft : g.direction === "kanan" ? ArrowRight : ArrowUp;
-        const barPct = !effectiveHasObstacle ? 12 : ((effectiveLevel + 1) / 3) * 100;
-
-        return (
-          <div className="absolute bottom-4 left-4 right-4 z-20">
-            <div className="bg-white rounded-3xl p-4" style={{ boxShadow: `0 14px 44px -8px ${accent}55` }}>
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: `${accent}1f` }}>
-                  {effectiveHasObstacle ? (
-                    <AlertTriangle className="w-6 h-6" style={{ color: accent }} />
-                  ) : (
-                    <Compass className="w-6 h-6" style={{ color: accent }} />
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-extrabold text-[16px] leading-tight truncate" style={{ color: effectiveHasObstacle ? accent : "#0f172a" }}>
-                    {title}
-                  </p>
-                  <p className="text-slate-500 text-[12px] leading-snug">{subtitle}</p>
-                </div>
-                {effectiveHasObstacle && (
-                  <div className="w-11 h-11 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: `${accent}1f` }}>
-                    <Arrow className="w-6 h-6" strokeWidth={2.5} style={{ color: accent }} />
-                  </div>
+      {/* Kartu Panduan Utama Ramah Disabilitas (Kontras Tinggi, Fokus pada Instruksi Suara & Arah) */}
+      {!isModelLoading && (
+        <div className="absolute bottom-3 left-3 right-3 z-20" role="status" aria-live="polite">
+          <div
+            className="bg-white/95 backdrop-blur-md rounded-3xl p-4 border-2"
+            style={{
+              borderColor: accent,
+              boxShadow: `0 14px 40px -8px ${accent}66`,
+            }}
+          >
+            <div className="flex items-center gap-3.5">
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: `${accent}1f` }}
+                aria-hidden="true"
+              >
+                {level > 0 ? (
+                  <AlertTriangle className="w-6 h-6" strokeWidth={2.5} style={{ color: accent }} />
+                ) : (
+                  <Compass className="w-6 h-6" strokeWidth={2.5} style={{ color: accent }} />
                 )}
               </div>
-              <div className="mt-3 h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full rounded-full transition-all duration-300" style={{ width: `${barPct}%`, backgroundColor: accent }} />
+
+              <div className="flex-1 min-w-0">
+                <p
+                  className="font-black text-[18px] leading-snug"
+                  style={{ color: level > 0 ? accent : "#0f172a" }}
+                >
+                  {title}
+                </p>
+                <p className="text-slate-700 font-semibold text-[13px] leading-snug mt-1">
+                  {spokenSubtitle}
+                </p>
+              </div>
+
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: `${accent}1f` }}
+                aria-hidden="true"
+              >
+                <ActionIcon className="w-6 h-6" strokeWidth={3} style={{ color: accent }} />
               </div>
             </div>
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 }

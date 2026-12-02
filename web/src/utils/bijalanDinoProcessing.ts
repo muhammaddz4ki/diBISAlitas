@@ -1,0 +1,53 @@
+import { Tensor } from "onnxruntime-web";
+
+/**
+ * Ukuran input DINOv2 / Depth Anything V2 (wajib kelipatan 14 karena patch size 14x14).
+ * 252 = 18 * 14 -> ~4.2x lebih ringan dibanding 518x518 standar agar ngebut di WebGPU HP.
+ */
+export const DINO_INPUT_SIZE = 252;
+
+const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
+const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
+
+export interface DinoPreprocessResult {
+  tensor: Tensor;
+  avgBrightness: number; // 0..255 untuk deteksi kondisi terlalu gelap
+}
+
+/**
+ * Mengekstrak tensor NCHW [1, 3, 252, 252] ter-normalisasi standar ImageNet
+ * untuk model Depth Anything V2 / DINOv2 sekaligus menghitung kecerahan rata-rata.
+ */
+export function extractDinoNchwTensor(
+  canvas: HTMLCanvasElement,
+  targetSize: number = DINO_INPUT_SIZE
+): DinoPreprocessResult {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error("Canvas context not found");
+  }
+
+  const imageData = ctx.getImageData(0, 0, targetSize, targetSize).data;
+  const area = targetSize * targetSize;
+  const float32Data = new Float32Array(3 * area);
+
+  let brightnessSum = 0;
+
+  for (let i = 0; i < area; i++) {
+    const p = i * 4;
+    const r = imageData[p];
+    const g = imageData[p + 1];
+    const b = imageData[p + 2];
+
+    brightnessSum += 0.299 * r + 0.587 * g + 0.114 * b;
+
+    float32Data[i] = (r / 255.0 - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
+    float32Data[i + area] = (g / 255.0 - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
+    float32Data[i + 2 * area] = (b / 255.0 - IMAGENET_STD[2]) / IMAGENET_STD[2];
+  }
+
+  return {
+    tensor: new Tensor("float32", float32Data, [1, 3, targetSize, targetSize]),
+    avgBrightness: brightnessSum / area,
+  };
+}

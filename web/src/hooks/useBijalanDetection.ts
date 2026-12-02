@@ -6,30 +6,51 @@ import { extractBijalanNchwTensor } from "../utils/bijalanImageProcessing";
 // Untuk mencegah ort-wasm loading berulang kali
 let isOrtInitialized = false;
 
-export function useBijalanDetection(videoRef: React.RefObject<HTMLVideoElement | null>) {
+export function useBijalanDetection(
+  videoRef: React.RefObject<HTMLVideoElement | null>,
+  enabled: boolean = true,
+  intervalMs: number = 100
+) {
   const [detections, setDetections] = useState<BijalanDetectionResult[]>([]);
-  const [isModelLoading, setIsModelLoading] = useState(true);
+  const [isModelLoading, setIsModelLoading] = useState(enabled);
   const sessionRef = useRef<ort.InferenceSession | null>(null);
-  
+  const isInferringRef = useRef(false);
+
   // Throttle timer
   const lastProcessingTime = useRef<number>(0);
-  const PROCESSING_INTERVAL = 100; // ~10 FPS
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     let isMounted = true;
     let localSession: ort.InferenceSession | null = null;
-    
+
     const initModel = async () => {
       try {
+        setIsModelLoading(true);
         if (!isOrtInitialized) {
           ort.env.wasm.wasmPaths = "/wasm/";
           isOrtInitialized = true;
         }
-        
-        const session = await ort.InferenceSession.create("/models/IndoorObstacle/model.onnx", {
-          executionProviders: ["wasm"],
-        });
-        
+
+        let session: ort.InferenceSession | null = null;
+        if (typeof navigator !== "undefined" && "gpu" in navigator) {
+          try {
+            session = await ort.InferenceSession.create("/models/IndoorObstacle/model.onnx", {
+              executionProviders: ["webgpu"],
+            });
+          } catch {
+            // Fallback ke WASM jika WebGPU tidak mendukung salah satu operator YOLO
+          }
+        }
+        if (!session) {
+          session = await ort.InferenceSession.create("/models/IndoorObstacle/model.onnx", {
+            executionProviders: ["wasm"],
+          });
+        }
+
         localSession = session;
         if (isMounted) {
           sessionRef.current = session;
@@ -41,26 +62,29 @@ export function useBijalanDetection(videoRef: React.RefObject<HTMLVideoElement |
         console.error("Failed to load BiJALAN model:", err);
       }
     };
-    
+
     initModel();
     return () => {
       isMounted = false;
-      // Lepaskan sesi WASM agar memori tidak bocor saat berpindah halaman.
+      isInferringRef.current = false;
+      // Lepaskan sesi WASM agar memori tidak bocor saat berpindah halaman atau mode AI.
       localSession?.release();
       sessionRef.current = null;
     };
-  }, []);
+  }, [enabled]);
 
   const detectFrame = useCallback(async (canvas: HTMLCanvasElement) => {
-    if (!sessionRef.current || !videoRef.current || videoRef.current.readyState < 2) {
+    if (!enabled || !sessionRef.current || !videoRef.current || videoRef.current.readyState < 2) {
       return;
     }
+    if (isInferringRef.current) return;
 
     const now = Date.now();
-    if (now - lastProcessingTime.current < PROCESSING_INTERVAL) {
+    if (now - lastProcessingTime.current < intervalMs) {
       return;
     }
     lastProcessingTime.current = now;
+    isInferringRef.current = true;
 
     try {
       const session = sessionRef.current;
@@ -81,7 +105,7 @@ export function useBijalanDetection(videoRef: React.RefObject<HTMLVideoElement |
       ctx.drawImage(video, offsetX, offsetY, scaledW, scaledH);
 
       const inputTensor = extractBijalanNchwTensor(canvas);
-      
+
       const results = await session.run({ images: inputTensor });
 
       const outputKey = Object.keys(results)[0];
@@ -90,10 +114,18 @@ export function useBijalanDetection(videoRef: React.RefObject<HTMLVideoElement |
 
       const allDetections = parseBijalanDynamicTensor(data, outDims);
       setDetections(allDetections);
+      inputTensor.dispose();
+      results[outputKey]?.dispose?.();
     } catch (err) {
       console.error("Inference error:", err);
+    } finally {
+      isInferringRef.current = false;
     }
-  }, [videoRef]);
+  }, [enabled, intervalMs, videoRef]);
 
-  return { detections, isModelLoading, detectFrame };
+  return {
+    detections: enabled ? detections : [],
+    isModelLoading: enabled && isModelLoading,
+    detectFrame,
+  };
 }

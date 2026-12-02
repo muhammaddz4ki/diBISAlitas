@@ -3,7 +3,7 @@ import LanguageSwitcher from "@/components/LanguageSwitcher";
 
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Camera, Volume2, Info, Navigation } from "lucide-react";
+import { ArrowLeft, Navigation } from "lucide-react";
 import dynamic from "next/dynamic";
 import { motion, Variants } from "framer-motion";
 
@@ -73,59 +73,13 @@ export default function BijalanScreen() {
           {/* Camera Card */}
           <motion.div variants={itemVariants} className="bg-[#f4f6fc] rounded-[32px] p-2 shadow-3d border border-white overflow-hidden relative group">
             
-            <div className="rounded-[24px] overflow-hidden relative w-full min-h-[400px] bg-slate-900 flex shadow-inner">
-              {/* Indikator "Live/Rekaman" ala UI Kamera */}
-              <div className="absolute top-4 left-4 z-30 bg-black/40 backdrop-blur-md border border-white/20 px-3 py-1.5 rounded-full flex items-center gap-2">
-                <span className="w-2 h-2 bg-rose-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.8)]"></span>
-                <span className="text-white text-[10px] font-bold tracking-wider">LIVE AI</span>
-              </div>
-
-
-
+            <div className="rounded-[24px] overflow-hidden relative w-full min-h-[430px] bg-slate-900 flex shadow-inner">
               {/* Render Kamera Asli */}
               <div className="relative z-10 w-full h-full flex flex-1">
                 <BijalanCameraDetector />
               </div>
             </div>
 
-          </motion.div>
-
-          {/* Info & Status Section */}
-          <motion.div variants={itemVariants} className="bg-[#f4f6fc] rounded-[32px] p-6 shadow-3d border border-white">
-            <div className="flex flex-col items-center">
-
-              <div className="w-14 h-14 bg-[#f4f6fc] rounded-full flex items-center justify-center mb-4 shadow-[inset_2px_2px_5px_rgba(0,0,0,0.05),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border border-white">
-                <Volume2 className="w-7 h-7 text-[#2a9d8f] drop-shadow-sm" strokeWidth={2.5} />
-              </div>
-
-              <div className="text-center space-y-2 mb-6">
-                <h2 className="text-[20px] font-black text-slate-800 tracking-tight text-3d">
-                  Pemandu Audio Aktif
-                </h2>
-                <p className="text-[13px] font-bold text-slate-500 max-w-[280px] mx-auto leading-relaxed text-3d">
-                  Arahkan kamera lurus ke depan. Sistem AI akan memberitahu Anda benda apa saja yang ada di jalur Anda melalui suara.
-                </p>
-              </div>
-
-              <div className="w-full bg-[#f4f6fc] border border-white rounded-[20px] p-4 flex items-center justify-center gap-3 shadow-[inset_2px_2px_5px_rgba(0,0,0,0.05),_inset_-3px_-3px_7px_rgba(255,255,255,1)]">
-                <div className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2a9d8f] opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-[#4fd1c5]"></span>
-                </div>
-                <span className="text-[13px] font-black text-[#2a9d8f] tracking-wide">
-                  Mendeteksi Rintangan...
-                </span>
-              </div>
-
-              {/* Note tambahan untuk aksesibilitas */}
-              <div className="mt-5 flex items-start gap-2 bg-[#f4f6fc] p-4 rounded-[20px] shadow-[inset_1px_1px_3px_rgba(0,0,0,0.1),_inset_-1px_-1px_3px_rgba(255,255,255,1)] border border-white/50">
-                <Info className="w-5 h-5 text-slate-400 shrink-0 mt-0.5 drop-shadow-sm" strokeWidth={2.5} />
-                <p className="text-[11px] font-bold text-slate-500 leading-relaxed text-3d">
-                  Pastikan volume perangkat Anda cukup keras untuk mendengar instruksi arah dengan jelas.
-                </p>
-              </div>
-
-            </div>
           </motion.div>
 
         </motion.div>

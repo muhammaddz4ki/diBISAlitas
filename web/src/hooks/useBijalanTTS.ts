@@ -1,5 +1,6 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 import { BijalanDetectionResult } from "../utils/bijalanYoloInference";
+import type { DinoNavigationResult } from "../utils/bijalanDinoInference";
 
 /** Ukuran ruang koordinat model (piksel) */
 const FRAME = 640;
@@ -15,6 +16,17 @@ export function useBijalanTTS() {
   const lastSpokenTimeRef = useRef<Record<string, number>>({});
 
   const [baseSpeed, setBaseSpeed] = useState(1.05);
+  const [isMuted, setIsMuted] = useState(false);
+
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (next && typeof window !== "undefined" && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.speechSynthesis) return;
@@ -89,8 +101,8 @@ export function useBijalanTTS() {
       if (now - (lastSpokenTimeRef.current[target.label] ?? 0) < throttle) return;
       lastSpokenTimeRef.current[target.label] = now;
 
-      const text = level === 2 
-        ? `Awas! ${label} ${arah}, sangat dekat, ${jarakStr}.` 
+      const text = level === 2
+        ? `Awas! ${label} ${arah}, sangat dekat, ${jarakStr}.`
         : `${label} ${arah}, ${jarakStr}.`;
 
       // Getar (didukung Android Chrome; diabaikan iOS)
@@ -111,11 +123,54 @@ export function useBijalanTTS() {
     [baseSpeed]
   );
 
+  const speakDinoGuidance = useCallback(
+    (result: DinoNavigationResult, physicalDistanceCm?: number | null) => {
+      if (isMuted) return;
+      if (typeof window === "undefined" || !window.speechSynthesis) return;
+      if (window.speechSynthesis.speaking) return;
+
+      const now = Date.now();
+      let text = result.speechText;
+      let level = result.hazardLevel;
+
+      // Fail-safe jarak fisik jika sensor BLE aktif dan mendeteksi halangan < 80 cm
+      if (physicalDistanceCm !== null && physicalDistanceCm !== undefined && physicalDistanceCm > 0 && physicalDistanceCm < 80) {
+        level = 2;
+        if (!text) {
+          text = `Awas! Ada halangan ${physicalDistanceCm} sentimeter di depan.`;
+        }
+      }
+
+      if (!text) return;
+
+      const objKey = result.detectedObject?.label ?? "none";
+      const key = `__dino_${result.recommendedAction}_${objKey}_${result.floorAlert}_${result.isTooDark ? "dark" : level === 0 ? "safe" : "obs"}`;
+      const throttle = level === 2 ? 1400 : level === 1 ? 2500 : 5000;
+      if (now - (lastSpokenTimeRef.current[key] ?? 0) < throttle) return;
+      lastSpokenTimeRef.current[key] = now;
+
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        if (level === 2) navigator.vibrate([120, 60, 120]);
+        else if (level === 1) navigator.vibrate(100);
+      }
+
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "id-ID";
+      const idVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().includes("id"));
+      if (idVoice) u.voice = idVoice;
+      u.rate = level === 2 ? baseSpeed + 0.1 : baseSpeed;
+      u.pitch = level === 2 ? 1.2 : 1.0;
+      u.volume = 1.0;
+      window.speechSynthesis.speak(u);
+    },
+    [baseSpeed, isMuted]
+  );
+
   const cancelTTS = useCallback(() => {
     if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
   }, []);
 
-  return { speakDetections, cancelTTS, baseSpeed, setBaseSpeed };
+  return { speakDetections, speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute };
 }
