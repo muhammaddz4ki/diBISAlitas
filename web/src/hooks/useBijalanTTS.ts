@@ -14,6 +14,7 @@ const FRAME = 640;
  */
 export function useBijalanTTS() {
   const lastSpokenTimeRef = useRef<Record<string, number>>({});
+  const lastUtteranceStartRef = useRef<number>(0);
 
   const [baseSpeed, setBaseSpeed] = useState(1.05);
   const [isMuted, setIsMuted] = useState(false);
@@ -127,9 +128,17 @@ export function useBijalanTTS() {
     (result: DinoNavigationResult, physicalDistanceCm?: number | null) => {
       if (isMuted) return;
       if (typeof window === "undefined" || !window.speechSynthesis) return;
-      if (window.speechSynthesis.speaking) return;
 
       const now = Date.now();
+      if (window.speechSynthesis.speaking) {
+        // Antisipasi bug Web Speech Android yang kadang menyangkut `speaking === true`
+        if (now - lastUtteranceStartRef.current > 6500) {
+          window.speechSynthesis.cancel();
+        } else {
+          return;
+        }
+      }
+
       let text = result.speechText;
       let level = result.hazardLevel;
 
@@ -148,6 +157,7 @@ export function useBijalanTTS() {
       const throttle = level === 2 ? 1400 : level === 1 ? 2500 : 5000;
       if (now - (lastSpokenTimeRef.current[key] ?? 0) < throttle) return;
       lastSpokenTimeRef.current[key] = now;
+      lastUtteranceStartRef.current = now;
 
       if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
         if (level === 2) navigator.vibrate([120, 60, 120]);

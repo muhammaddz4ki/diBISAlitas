@@ -17,7 +17,7 @@ import { useBijalanTTS } from "../hooks/useBijalanTTS";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
 
 export default function BijalanCameraDetector() {
-  const { videoRef, startCamera, stopCamera } = useBijalanCamera();
+  const { videoRef, cameraError, startCamera, stopCamera } = useBijalanCamera();
   const { dinoResult, isModelLoading, loadError, detectDinoFrame } = useBijalanDinoDetection(videoRef, true);
   const { speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute } =
     useBijalanTTS();
@@ -139,12 +139,12 @@ export default function BijalanCameraDetector() {
       )}
 
       {/* Pesan Error */}
-      {loadError && (
+      {(cameraError || loadError) && (
         <div
           role="alert"
           className="absolute top-20 left-4 right-4 z-30 bg-rose-700 text-white text-sm font-bold p-3.5 rounded-2xl shadow-xl"
         >
-          Gagal memuat AI: {loadError}
+          {cameraError ?? `Gagal memuat AI: ${loadError}`}
         </div>
       )}
 

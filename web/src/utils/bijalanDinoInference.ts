@@ -43,9 +43,9 @@ const SEG_GRID = 14; // 196 / 14 = 14 patch per sisi
 const ADE20K_STAIR_IDS = new Set<number>([53, 59, 96, 121]);
 
 /**
- * Kalibrasi pasca-inferensi ringan di atas model terlatih (`dinov2_nyu_dpt_fp32.onnx` + `MetricDepthCalibrator`).
- * Model terlatih sudah akurat 1:1 di rentang menengah (1,05–1,80 m), hanya menerapkan kompensasi
- * lembut untuk jarak sangat dekat (< 0,85 m) dan sedikit skala rentang jauh (> 1,80 m).
+ * Kalibrasi pasca-inferensi ringan di sisi aplikasi (model DINOv2 tidak diubah/beku).
+ * Menjaga skala 1:1 dari model MobileDepthHead untuk jarak >= 1,00 m dan menghaluskan
+ * pembacaan jarak sangat dekat (< 0,88 m) agar sesuai jarak kamera HP/laptop.
  */
 export function calibrateDinoMeters(
   rawMeters: number,
@@ -53,18 +53,16 @@ export function calibrateDinoMeters(
 ): number {
   if (!Number.isFinite(rawMeters) || rawMeters <= 0) return 4.0;
   let calMeters: number;
-  if (rawMeters < 0.85) {
-    calMeters = Math.max(0.20, rawMeters * 0.72 + 0.08);
+  if (rawMeters < 0.88) {
+    calMeters = Math.max(0.22, 0.22 + Math.max(0, rawMeters - 0.45) * 1.1);
   } else if (rawMeters < 1.05) {
-    const t = (rawMeters - 0.85) / 0.20;
-    calMeters = 0.692 * (1 - t) + rawMeters * t;
-  } else if (rawMeters <= 1.80) {
-    calMeters = rawMeters;
+    const t = (rawMeters - 0.88) / 0.17;
+    calMeters = 0.693 * (1 - t) + rawMeters * t;
   } else {
-    calMeters = 1.80 + (rawMeters - 1.80) * 1.15;
+    calMeters = rawMeters;
   }
   const safeScale = Math.max(0.35, Math.min(2.5, calibrationScale));
-  return Math.max(0.18, calMeters * safeScale);
+  return Math.max(0.20, calMeters * safeScale);
 }
 
 function regionPercentile(
@@ -139,7 +137,7 @@ function detectStairPatchesInLowerView(segLogits: Float32Array | null): boolean 
 }
 
 /**
- * Mengidentifikasi objek utama di depan dari gabungan DINOv2 ADE20K Semantic Segmentation [1, 150, 18, 18]
+ * Mengidentifikasi objek utama di depan dari gabungan DINOv2 ADE20K Semantic Segmentation [1, 150, 14, 14]
  * dan DINOv2 ImageNet Linear Classifier [1, 1000] serta mengukur jaraknya langsung dari Metric Depth Map.
  */
 export function extractDinoObjectFromVision(
@@ -541,7 +539,9 @@ export function analyzeFullDinoFrame(
   }
 
   const safeSpeech = objName
-    ? `Jalur depan aman, terlihat ${objName.toLowerCase()} sekitar ${centerVoice}.`
+    ? detectedObject && detectedObject.zone !== "depan"
+      ? `Jalur depan aman, terlihat ${objName.toLowerCase()} di ${detectedObject.zone} sekitar ${formatVoiceDistance(detectedObject.distanceCm)}.`
+      : `Jalur depan aman, terlihat ${objName.toLowerCase()} sekitar ${centerVoice}.`
     : `Jalur depan aman, ${centerVoice}.`;
   return {
     hazardLevel: 0,

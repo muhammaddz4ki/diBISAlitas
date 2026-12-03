@@ -15,8 +15,8 @@ export interface DinoPreprocessResult {
 }
 
 /**
- * Mengekstrak tensor NCHW [1, 3, 252, 252] ter-normalisasi standar ImageNet
- * untuk model Depth Anything V2 / DINOv2 sekaligus menghitung kecerahan rata-rata.
+ * Mengekstrak tensor NCHW [1, 3, 196, 196] ter-normalisasi standar ImageNet
+ * untuk model Unified DINOv2 (backbone beku) sekaligus menghitung kecerahan rata-rata.
  */
 export function extractDinoNchwTensor(
   canvas: HTMLCanvasElement,

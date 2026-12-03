@@ -109,7 +109,10 @@ export function useBijalanDinoDetection(
         setLoadError(null);
         ort.env.wasm.wasmPaths = "/wasm/";
         if (typeof navigator !== "undefined") {
-          ort.env.wasm.numThreads = Math.min(4, Math.max(1, navigator.hardwareConcurrency || 2));
+          const canThread = typeof crossOriginIsolated !== "undefined" && crossOriginIsolated;
+          ort.env.wasm.numThreads = canThread
+            ? Math.min(4, Math.max(1, navigator.hardwareConcurrency || 2))
+            : 1;
         }
 
         const init = await createVerifiedSession(DINO_UNIFIED_MODEL_PATH);
@@ -147,14 +150,22 @@ export function useBijalanDinoDetection(
   const detectDinoFrame = useCallback(
     async (workCanvas: HTMLCanvasElement, heatmapCanvas?: HTMLCanvasElement | null) => {
       if (typeof document !== "undefined" && document.hidden) return;
-      if (!enabled || !sessionRef.current || !videoRef.current || videoRef.current.readyState < 2) {
+      const video = videoRef.current;
+      if (
+        !enabled ||
+        !sessionRef.current ||
+        !video ||
+        video.readyState < 2 ||
+        video.videoWidth === 0 ||
+        video.videoHeight === 0
+      ) {
         return;
       }
       if (isInferringRef.current) return;
 
       // Beri jeda istirahat adaptif SETELAH frame sebelumnya selesai agar UI & kamera HP tetap mulus (tidak nge-lag)
       const now = performance.now();
-      const adaptiveCooldown = Math.max(MIN_IDLE_COOLDOWN_MS, lastElapsedMsRef.current * 0.85);
+      const adaptiveCooldown = Math.max(MIN_IDLE_COOLDOWN_MS, lastElapsedMsRef.current * 0.95);
       if (now - lastFinishedMsRef.current < adaptiveCooldown) return;
 
       isInferringRef.current = true;
@@ -165,7 +176,6 @@ export function useBijalanDinoDetection(
         const ctx = workCanvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) return;
 
-        const video = videoRef.current;
         const size = DINO_INPUT_SIZE;
         if (workCanvas.width !== size || workCanvas.height !== size) {
           workCanvas.width = size;
@@ -178,7 +188,6 @@ export function useBijalanDinoDetection(
         const offsetX = (size - scaledW) / 2;
         const offsetY = (size - scaledH) / 2;
 
-        ctx.clearRect(0, 0, size, size);
         ctx.drawImage(video, offsetX, offsetY, scaledW, scaledH);
 
         const { tensor, avgBrightness } = extractDinoNchwTensor(workCanvas, size);
@@ -196,12 +205,9 @@ export function useBijalanDinoDetection(
           depthTensor.getData(),
         ]);
 
-        const segLogits = segRaw ? new Float32Array(segRaw as Float32Array) : null;
-        const clsLogits = clsRaw ? new Float32Array(clsRaw as Float32Array) : null;
-        const depthData = new Float32Array(depthRaw as Float32Array);
-
-        for (const k of Object.keys(res)) res[k]?.dispose?.();
-        tensor.dispose();
+        const segLogits = segRaw instanceof Float32Array ? segRaw : null;
+        const clsLogits = clsRaw instanceof Float32Array ? clsRaw : null;
+        const depthData = depthRaw as Float32Array;
 
         const elapsed = performance.now() - t0;
         lastElapsedMsRef.current = elapsed;
@@ -225,6 +231,9 @@ export function useBijalanDinoDetection(
         if (heatmapCanvas) {
           renderDinoHeatmap(depthData, heatmapCanvas, size, calScale);
         }
+
+        for (const k of Object.keys(res)) res[k]?.dispose?.();
+        tensor.dispose();
       } catch (err: unknown) {
         console.error("Unified DINOv2 inference error:", err);
         const message = err instanceof Error ? err.message : "Gagal memproses frame DINOv2.";

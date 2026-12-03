@@ -1,16 +1,19 @@
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, useState } from "react";
 
 export function useBijalanCamera() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
   const startCamera = useCallback(async () => {
     try {
+      setCameraError(null);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: "environment", // Kamera belakang
           width: { ideal: 640 },
           height: { ideal: 640 },
+          frameRate: { ideal: 24, max: 30 },
         },
         audio: false,
       });
@@ -27,6 +30,7 @@ export function useBijalanCamera() {
       }
     } catch (err) {
       console.error("Error accessing the camera:", err);
+      setCameraError("Izin kamera ditolak atau kamera tidak tersedia di perangkat ini.");
     }
   }, []);
 
@@ -42,6 +46,7 @@ export function useBijalanCamera() {
   return {
     videoRef,
     canvasRef,
+    cameraError,
     startCamera,
     stopCamera,
   };
