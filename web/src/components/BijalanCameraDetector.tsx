@@ -14,6 +14,7 @@ import {
 import { useBijalanCamera } from "../hooks/useBijalanCamera";
 import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
+import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
 
 export default function BijalanCameraDetector() {
   const { videoRef, startCamera, stopCamera } = useBijalanCamera();
@@ -21,7 +22,6 @@ export default function BijalanCameraDetector() {
   const { speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute } =
     useBijalanTTS();
 
-  const animationFrameId = useRef<number>(0);
   const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -29,27 +29,20 @@ export default function BijalanCameraDetector() {
     return () => {
       stopCamera();
       cancelTTS();
-      if (animationFrameId.current) {
-        cancelAnimationFrame(animationFrameId.current);
-      }
     };
   }, [startCamera, stopCamera, cancelTTS]);
 
   useEffect(() => {
     if (isModelLoading) return;
 
-    const renderLoop = () => {
+    const timer = window.setInterval(() => {
       if (dinoWorkCanvasRef.current && videoRef.current) {
         detectDinoFrame(dinoWorkCanvasRef.current);
       }
-      animationFrameId.current = requestAnimationFrame(renderLoop);
-    };
+    }, 140);
 
-    renderLoop();
     return () => {
-      if (animationFrameId.current) {
-        cancelAnimationFrame(animationFrameId.current);
-      }
+      window.clearInterval(timer);
     };
   }, [isModelLoading, detectDinoFrame, videoRef]);
 
@@ -94,8 +87,8 @@ export default function BijalanCameraDetector() {
         className="absolute w-full h-full object-cover"
       />
 
-      {/* Canvas Tersembunyi untuk Inferensi Full DINOv2 */}
-      <canvas ref={dinoWorkCanvasRef} width={252} height={252} className="hidden" />
+      {/* Canvas Tersembunyi untuk Inferensi Unified DINOv2 */}
+      <canvas ref={dinoWorkCanvasRef} width={DINO_INPUT_SIZE} height={DINO_INPUT_SIZE} className="hidden" />
 
       {/* Kontrol Suara Aksesibel (Kanan Atas, Tombol Besar >= 44px) */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-2">

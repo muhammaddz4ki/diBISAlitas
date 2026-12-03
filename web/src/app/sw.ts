@@ -19,7 +19,7 @@ const customRuntimeCaching: RuntimeCaching[] = [
       url.pathname.startsWith("/wasm/") ||
       url.pathname.startsWith("/models/"),
     handler: new CacheFirst({
-      cacheName: "dibisalitas-static-ai-3d-v4",
+      cacheName: "dibisalitas-static-ai-3d-v5",
     }),
   },
   // Rute navigasi & RSC payload Next.js (/app/*, /_rsc): NetworkFirst agar Back/re-enter lancar saat offline

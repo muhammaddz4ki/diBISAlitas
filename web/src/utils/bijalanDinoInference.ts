@@ -38,7 +38,7 @@ const DANGER_CM = 90;  // < 90 cm: sangat dekat (merah)
 const WARN_CM = 175;   // < 175 cm: waspada (kuning)
 const CLEAR_MARGIN_CM = 30;
 
-const SEG_GRID = 18; // 252 / 14 = 18 patch per sisi
+const SEG_GRID = 14; // 196 / 14 = 14 patch per sisi
 // Indeks kelas ADE20K di dinoLabels.ts: tangga (53, 59), eskalator (96), undakan (121)
 const ADE20K_STAIR_IDS = new Set<number>([53, 59, 96, 121]);
 
@@ -117,8 +117,8 @@ function detectStairPatchesInLowerView(segLogits: Float32Array | null): boolean 
   const patchArea = SEG_GRID * SEG_GRID;
   let stairPatchCount = 0;
 
-  for (let gy = 11; gy <= 16; gy++) {
-    for (let gx = 4; gx <= 13; gx++) {
+  for (let gy = 9; gy <= 12; gy++) {
+    for (let gx = 3; gx <= 10; gx++) {
       const pIdx = gy * SEG_GRID + gx;
       let topCls = 0;
       let topLogit = -Infinity;
@@ -160,8 +160,8 @@ export function extractDinoObjectFromVision(
     const classXSum = new Float32Array(150);
     const classCount = new Float32Array(150);
 
-    for (let gy = 3; gy <= 14; gy++) {
-      for (let gx = 1; gx <= 16; gx++) {
+    for (let gy = 2; gy <= 11; gy++) {
+      for (let gx = 1; gx <= 12; gx++) {
         const pIdx = gy * SEG_GRID + gx;
 
         // Argmax kelas ADE20K di patch ini
@@ -188,7 +188,7 @@ export function extractDinoObjectFromVision(
         const distCm = metersToCm(calibrateDinoMeters(rawMeters, calibrationScale));
 
         // Bobot kedekatan + bobot posisi tengah + margin keyakinan logit
-        const centerWeight = gx >= 5 && gx <= 12 ? 1.5 : 0.7;
+        const centerWeight = gx >= 4 && gx <= 9 ? 1.5 : 0.7;
         const distWeight = 250 / Math.max(30, distCm);
         const confMargin = Math.max(0.2, Math.min(3.0, topLogit - secondLogit));
         // Abaikan dinding jauh (> 190 cm) agar objek nyata (kursi/orang/botol/pintu) lebih menonjol
@@ -215,7 +215,7 @@ export function extractDinoObjectFromVision(
     if (bestId !== -1) {
       const avgGx = classXSum[bestId] / classCount[bestId];
       const zone: "kiri" | "depan" | "kanan" =
-        avgGx < 5.5 ? "kiri" : avgGx > 11.5 ? "kanan" : "depan";
+        avgGx < 4.5 ? "kiri" : avgGx > 8.5 ? "kanan" : "depan";
       const zoneDistCm =
         zone === "depan"
           ? Math.min(zones.centerCm, Math.round(classMinCm[bestId]))

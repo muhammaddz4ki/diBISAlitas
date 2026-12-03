@@ -9,38 +9,45 @@ import {
 
 export type DinoBackend = "webgpu" | "wasm" | null;
 
-const DINO_VISION_MODEL_PATH = "/models/DinoVision/dinov2_vision_fp32.onnx";
-const DINO_DEPTH_MODEL_PATH = "/models/DinoVision/dinov2_nyu_dpt_fp32.onnx";
-const DINO_INTERVAL_MS = 180;
+const DINO_UNIFIED_MODEL_PATH = "/models/DinoVision/dinov2_unified_fp32.onnx";
+const MIN_IDLE_COOLDOWN_MS = 240;
 const CALIBRATION_STORAGE_KEY = "bijalan_dino_cal_scale";
 
 async function createVerifiedSession(
-  modelPath: string,
-  buildDummyFeeds: () => Record<string, ort.Tensor>
+  modelPath: string
 ): Promise<{ session: ort.InferenceSession; backend: "webgpu" | "wasm" }> {
+  const buildDummyFeed = () => ({
+    pixel_values: new ort.Tensor("float32", new Float32Array(3 * DINO_INPUT_SIZE * DINO_INPUT_SIZE), [
+      1,
+      3,
+      DINO_INPUT_SIZE,
+      DINO_INPUT_SIZE,
+    ]),
+  });
+
   if (typeof navigator !== "undefined" && "gpu" in navigator) {
-    const feeds = buildDummyFeeds();
+    const feeds = buildDummyFeed();
     try {
       const s = await ort.InferenceSession.create(modelPath, {
         executionProviders: ["webgpu"],
       });
       const warmOut = await s.run(feeds);
       for (const k of Object.keys(warmOut)) warmOut[k]?.dispose?.();
-      for (const k of Object.keys(feeds)) feeds[k]?.dispose?.();
+      feeds.pixel_values.dispose();
       return { session: s, backend: "webgpu" };
     } catch (err) {
-      for (const k of Object.keys(feeds)) feeds[k]?.dispose?.();
+      feeds.pixel_values.dispose();
       console.warn(`WebGPU warmup gagal untuk ${modelPath}, fallback ke WASM:`, err);
     }
   }
 
-  const feeds = buildDummyFeeds();
+  const feeds = buildDummyFeed();
   const s = await ort.InferenceSession.create(modelPath, {
     executionProviders: ["wasm"],
   });
   const warmOut = await s.run(feeds);
   for (const k of Object.keys(warmOut)) warmOut[k]?.dispose?.();
-  for (const k of Object.keys(feeds)) feeds[k]?.dispose?.();
+  feeds.pixel_values.dispose();
   return { session: s, backend: "wasm" };
 }
 
@@ -56,12 +63,10 @@ export function useBijalanDinoDetection(
   const [fps, setFps] = useState<number>(0);
   const [calibrationScale, setCalibrationScale] = useState<number>(1.0);
 
-  const depthSessionRef = useRef<ort.InferenceSession | null>(null);
-  const visionSessionRef = useRef<ort.InferenceSession | null>(null);
-  const visionBackendRef = useRef<"webgpu" | "wasm" | null>(null);
-  const depthBackendRef = useRef<"webgpu" | "wasm" | null>(null);
+  const sessionRef = useRef<ort.InferenceSession | null>(null);
   const isInferringRef = useRef(false);
-  const lastRunMsRef = useRef(0);
+  const lastFinishedMsRef = useRef(0);
+  const lastElapsedMsRef = useRef(0);
   const smoothZonesRef = useRef<{ leftCm: number; centerCm: number; rightCm: number; floorCm: number } | null>(null);
   const calibrationScaleRef = useRef<number>(1.0);
 
@@ -83,9 +88,6 @@ export function useBijalanDinoDetection(
     calibrationScaleRef.current = nextScale;
     setCalibrationScale(nextScale);
     smoothZonesRef.current = null;
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(CALIBRATION_STORAGE_KEY, String(nextScale));
-    }
     return true;
   }, []);
 
@@ -93,101 +95,73 @@ export function useBijalanDinoDetection(
     calibrationScaleRef.current = 1.0;
     setCalibrationScale(1.0);
     smoothZonesRef.current = null;
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(CALIBRATION_STORAGE_KEY);
-    }
   }, []);
 
   useEffect(() => {
     if (!enabled) return;
 
     let isMounted = true;
-    let localDepth: ort.InferenceSession | null = null;
-    let localVision: ort.InferenceSession | null = null;
+    let localSession: ort.InferenceSession | null = null;
 
-    const initModels = async () => {
+    const initModel = async () => {
       try {
         setIsModelLoading(true);
         setLoadError(null);
         ort.env.wasm.wasmPaths = "/wasm/";
+        if (typeof navigator !== "undefined") {
+          ort.env.wasm.numThreads = Math.min(4, Math.max(1, navigator.hardwareConcurrency || 2));
+        }
 
-        const visionInit = await createVerifiedSession(DINO_VISION_MODEL_PATH, () => ({
-          pixel_values: new ort.Tensor("float32", new Float32Array(3 * DINO_INPUT_SIZE * DINO_INPUT_SIZE), [
-            1,
-            3,
-            DINO_INPUT_SIZE,
-            DINO_INPUT_SIZE,
-          ]),
-        }));
-        localVision = visionInit.session;
-
-        const grid = DINO_INPUT_SIZE / 14;
-        const depthInit = await createVerifiedSession(DINO_DEPTH_MODEL_PATH, () => ({
-          depth_maps: new ort.Tensor("float32", new Float32Array(4 * 384 * grid * grid), [4, 384, grid, grid]),
-          depth_cls: new ort.Tensor("float32", new Float32Array(4 * 384), [4, 384]),
-        }));
-        localDepth = depthInit.session;
+        const init = await createVerifiedSession(DINO_UNIFIED_MODEL_PATH);
+        localSession = init.session;
 
         if (isMounted) {
-          visionSessionRef.current = localVision;
-          depthSessionRef.current = localDepth;
-          visionBackendRef.current = visionInit.backend;
-          depthBackendRef.current = depthInit.backend;
-          setBackend(visionInit.backend);
+          sessionRef.current = localSession;
+          setBackend(init.backend);
           setIsModelLoading(false);
         } else {
-          await localDepth.release();
-          await localVision.release();
+          await localSession.release();
         }
       } catch (err: unknown) {
-        console.error("Failed to load Full DINOv2 models:", err);
+        console.error("Failed to load Unified DINOv2 model:", err);
         if (isMounted) {
-          const message = err instanceof Error ? err.message : "Gagal memuat model Full DINOv2.";
+          const message = err instanceof Error ? err.message : "Gagal memuat model DINOv2.";
           setLoadError(message);
           setIsModelLoading(false);
         }
       }
     };
 
-    initModels();
+    initModel();
 
     return () => {
       isMounted = false;
       isInferringRef.current = false;
       smoothZonesRef.current = null;
-      if (localDepth) localDepth.release().catch(() => {});
-      if (localVision) localVision.release().catch(() => {});
-      depthSessionRef.current = null;
-      visionSessionRef.current = null;
-      visionBackendRef.current = null;
-      depthBackendRef.current = null;
+      if (localSession) localSession.release().catch(() => {});
+      sessionRef.current = null;
       setBackend(null);
     };
   }, [enabled]);
 
   const detectDinoFrame = useCallback(
     async (workCanvas: HTMLCanvasElement, heatmapCanvas?: HTMLCanvasElement | null) => {
-      if (
-        !enabled ||
-        !depthSessionRef.current ||
-        !visionSessionRef.current ||
-        !videoRef.current ||
-        videoRef.current.readyState < 2
-      ) {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (!enabled || !sessionRef.current || !videoRef.current || videoRef.current.readyState < 2) {
         return;
       }
       if (isInferringRef.current) return;
 
+      // Beri jeda istirahat adaptif SETELAH frame sebelumnya selesai agar UI & kamera HP tetap mulus (tidak nge-lag)
       const now = performance.now();
-      if (now - lastRunMsRef.current < DINO_INTERVAL_MS) return;
+      const adaptiveCooldown = Math.max(MIN_IDLE_COOLDOWN_MS, lastElapsedMsRef.current * 0.85);
+      if (now - lastFinishedMsRef.current < adaptiveCooldown) return;
 
       isInferringRef.current = true;
-      lastRunMsRef.current = now;
 
       try {
-        const depthSession = depthSessionRef.current;
-        const visionSession = visionSessionRef.current;
-        if (!depthSession || !visionSession) return;
+        const session = sessionRef.current;
+        if (!session) return;
         const ctx = workCanvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) return;
 
@@ -210,36 +184,27 @@ export function useBijalanDinoDetection(
         const { tensor, avgBrightness } = extractDinoNchwTensor(workCanvas, size);
         const t0 = performance.now();
 
-        // 1. Jalankan backbone resmi DINOv2 1x pass -> Seg ADE20K MS + Cls ImageNet + fitur Depth [2, 5, 8, 11]
-        const visInName = visionSession.inputNames[0] || "pixel_values";
-        const visRes = await visionSession.run({ [visInName]: tensor });
-        const segTensor = visRes["seg_logits"] ?? visRes[visionSession.outputNames[0]];
-        const clsTensor = visRes["cls_logits"] ?? visRes[visionSession.outputNames[1]];
-        const mapsTensor = visRes["depth_maps"] ?? visRes[visionSession.outputNames[2]];
-        const dclsTensor = visRes["depth_cls"] ?? visRes[visionSession.outputNames[3]];
+        const inName = session.inputNames[0] || "pixel_values";
+        const res = await session.run({ [inName]: tensor });
+        const segTensor = res["seg_logits"] ?? res[session.outputNames[0]];
+        const clsTensor = res["cls_logits"] ?? res[session.outputNames[1]];
+        const depthTensor = res["predicted_depth"] ?? res[session.outputNames[2]];
 
-        const segLogits = segTensor ? new Float32Array((await segTensor.getData()) as Float32Array) : null;
-        const clsLogits = clsTensor ? new Float32Array((await clsTensor.getData()) as Float32Array) : null;
+        const [segRaw, clsRaw, depthRaw] = await Promise.all([
+          segTensor ? segTensor.getData() : Promise.resolve(null),
+          clsTensor ? clsTensor.getData() : Promise.resolve(null),
+          depthTensor.getData(),
+        ]);
 
-        // 2. Jalankan Meta Official NYU-Depth-V2 DPT Head memakai fitur dari backbone yang sama
-        let depthRes: ort.InferenceSession.OnnxValueMapType;
-        if (visionBackendRef.current === depthBackendRef.current) {
-          depthRes = await depthSession.run({ depth_maps: mapsTensor, depth_cls: dclsTensor });
-        } else {
-          const cpuMaps = new ort.Tensor("float32", new Float32Array((await mapsTensor.getData()) as Float32Array), mapsTensor.dims);
-          const cpuCls = new ort.Tensor("float32", new Float32Array((await dclsTensor.getData()) as Float32Array), dclsTensor.dims);
-          depthRes = await depthSession.run({ depth_maps: cpuMaps, depth_cls: cpuCls });
-          cpuMaps.dispose();
-          cpuCls.dispose();
-        }
+        const segLogits = segRaw ? new Float32Array(segRaw as Float32Array) : null;
+        const clsLogits = clsRaw ? new Float32Array(clsRaw as Float32Array) : null;
+        const depthData = new Float32Array(depthRaw as Float32Array);
 
-        const depthOutTensor = depthRes["predicted_depth"] ?? depthRes[depthSession.outputNames[0]];
-        const depthData = new Float32Array((await depthOutTensor.getData()) as Float32Array);
-
-        for (const k of Object.keys(visRes)) visRes[k]?.dispose?.();
-        for (const k of Object.keys(depthRes)) depthRes[k]?.dispose?.();
+        for (const k of Object.keys(res)) res[k]?.dispose?.();
+        tensor.dispose();
 
         const elapsed = performance.now() - t0;
+        lastElapsedMsRef.current = elapsed;
 
         const calScale = calibrationScaleRef.current;
         const analysis = analyzeFullDinoFrame(
@@ -255,18 +220,17 @@ export function useBijalanDinoDetection(
 
         setDinoResult(analysis);
         setInferenceMs(Math.round(elapsed));
-        setFps(elapsed > 0 ? Math.min(30, Number((1000 / Math.max(elapsed, DINO_INTERVAL_MS)).toFixed(1))) : 0);
+        setFps(elapsed > 0 ? Math.min(30, Number((1000 / Math.max(elapsed, MIN_IDLE_COOLDOWN_MS)).toFixed(1))) : 0);
 
         if (heatmapCanvas) {
           renderDinoHeatmap(depthData, heatmapCanvas, size, calScale);
         }
-
-        tensor.dispose();
       } catch (err: unknown) {
-        console.error("Full DINOv2 inference error:", err);
+        console.error("Unified DINOv2 inference error:", err);
         const message = err instanceof Error ? err.message : "Gagal memproses frame DINOv2.";
         setLoadError(message);
       } finally {
+        lastFinishedMsRef.current = performance.now();
         isInferringRef.current = false;
       }
     },

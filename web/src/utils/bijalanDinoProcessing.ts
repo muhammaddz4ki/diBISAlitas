@@ -1,10 +1,10 @@
 import { Tensor } from "onnxruntime-web";
 
 /**
- * Ukuran input DINOv2 / Depth Anything V2 (wajib kelipatan 14 karena patch size 14x14).
- * 252 = 18 * 14 -> ~4.2x lebih ringan dibanding 518x518 standar agar ngebut di WebGPU HP.
+ * Ukuran input Unified Mobile DINOv2 (wajib kelipatan 14 karena patch size 14x14).
+ * 196 = 14 * 14 -> ~2.6x lebih ringan di HP dibanding 252x252 & ~7x lebih ringan dibanding 518x518.
  */
-export const DINO_INPUT_SIZE = 252;
+export const DINO_INPUT_SIZE = 196;
 
 const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
 const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
