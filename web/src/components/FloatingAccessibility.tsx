@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -40,17 +40,80 @@ import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
 import { useGlobalSignSelection } from "@/hooks/useGlobalSignSelection";
 import { usePathname } from "next/navigation";
 
+interface FeatureCardProps {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  subtitle: string;
+  colorClass: string;
+  shadowClass: string;
+}
+
+function FeatureCard({ active, onClick, icon: Icon, title, subtitle, colorClass, shadowClass }: FeatureCardProps) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full flex items-center bg-white dark:bg-[#1f1f1f] rounded-[1.25rem] p-3 transition-all duration-300 hover:scale-[1.02] shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.3)] border border-slate-50 dark:border-white/5"
+    >
+      <div className={`w-[46px] h-[46px] rounded-[14px] flex items-center justify-center shrink-0 transition-all duration-500 ${active ? `${colorClass} text-white ${shadowClass}` : 'bg-slate-100 dark:bg-white/5 text-slate-400 dark:text-slate-500'}`}>
+        <Icon className="w-5 h-5" />
+      </div>
+      <div className="ml-3.5 text-left flex-1 pr-2">
+        <div className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-tight">{title}</div>
+        <div className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5 flex items-center gap-1">
+          <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600"></span>
+          {subtitle}
+        </div>
+      </div>
+      <div className={`w-11 h-6 rounded-full flex items-center p-1 transition-colors duration-300 shrink-0 shadow-inner ${active ? 'bg-[#2a9d8f]' : 'bg-rose-500'}`}>
+        <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform duration-300 ${active ? 'translate-x-5' : 'translate-x-0'}`} />
+      </div>
+    </button>
+  );
+}
+
+const emptySubscribe = () => () => {};
+
+function applyDomClasses({ font, rm, dyslexia, gray, links }: { font: number; rm: boolean; dyslexia: boolean; gray: boolean; links: boolean; }) {
+  if (typeof document === "undefined") return;
+  const scales = [1, 1.15, 1.3];
+  const scale = scales[font] ?? 1;
+
+  (document.body.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(scale);
+
+  document.documentElement.classList.toggle("a11y-reduce", rm);
+  document.documentElement.classList.toggle("a11y-dyslexia", dyslexia);
+  document.documentElement.classList.toggle("a11y-grayscale", gray);
+  document.documentElement.classList.toggle("a11y-highlight-links", links);
+
+  document.body.classList.toggle("a11y-reduce", rm);
+  document.body.classList.toggle("a11y-dyslexia", dyslexia);
+  document.body.classList.toggle("a11y-highlight-links", links);
+}
+
 export default function FloatingAccessibility() {
   const pathname = usePathname();
+  const isHiddenRoute = Boolean(
+    pathname?.startsWith("/embed") ||
+      pathname?.startsWith("/app") ||
+      pathname?.startsWith("/admin")
+  );
   const { theme, setTheme, reduceMotion, setReduceMotion, highContrast, setHighContrast } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
-  const [fontSizeIndex, setFontSizeIndex] = useState(0);
-  const [dyslexiaMode, setDyslexiaMode] = useState(false);
-  const [grayscaleMode, setGrayscaleMode] = useState(false);
-  const [highlightLinks, setHighlightLinks] = useState(false);
+  const [fontSizeIndex, setFontSizeIndex] = useState(() => {
+    if (typeof window === "undefined") return 0;
+    const saved = localStorage.getItem("a11y_font");
+    if (saved === null) return 0;
+    const idx = Number(saved);
+    return Number.isFinite(idx) ? Math.min(2, Math.max(0, idx)) : 0;
+  });
+  const [dyslexiaMode, setDyslexiaMode] = useState(() => typeof window !== "undefined" && localStorage.getItem("a11y_dyslexia") === "1");
+  const [grayscaleMode, setGrayscaleMode] = useState(() => typeof window !== "undefined" && localStorage.getItem("a11y_gray") === "1");
+  const [highlightLinks, setHighlightLinks] = useState(() => typeof window !== "undefined" && localStorage.getItem("a11y_links") === "1");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [tooltipVisible, setTooltipVisible] = useState(false);
-  const [hapticFeedback, setHapticFeedback] = useState(false);
+  const [hapticFeedback, setHapticFeedback] = useState(() => typeof window !== "undefined" && localStorage.getItem("a11y_haptic") === "1");
   const [bisindo3dOpen, setBisindo3dOpen] = useState(false);
   const [bisindoSign, setBisindoSign] = useState("salam");
   const [bisindoAutoPlay, setBisindoAutoPlay] = useState(true);
@@ -60,18 +123,15 @@ export default function FloatingAccessibility() {
   const avatarModel: AvatarModelId = "rian";
   const [showWordDrawer, setShowWordDrawer] = useState(false);
   const [dbVocab, setDbVocab] = useState<BisindoItem[]>([]);
-  const [globalSignSelectionEnabled, setGlobalSignSelectionEnabled] = useState(true);
-  const [portalMounted, setPortalMounted] = useState(false);
-
-  useEffect(() => {
-    setPortalMounted(true);
+  const [globalSignSelectionEnabled, setGlobalSignSelectionEnabled] = useState(() => {
+    if (typeof window === "undefined") return true;
     try {
-      const saved = localStorage.getItem("a11y_sign_selection");
-      if (saved === "0") setGlobalSignSelectionEnabled(false);
+      return localStorage.getItem("a11y_sign_selection") !== "0";
     } catch {
-      // Abaikan jika localStorage tidak tersedia
+      return true;
     }
-  }, []);
+  });
+  const portalMounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const toggleGlobalSignSelection = useCallback(() => {
     setGlobalSignSelectionEnabled((prev) => {
@@ -108,7 +168,7 @@ export default function FloatingAccessibility() {
   );
 
   const { pendingSelection, triggerPendingTranslation } = useGlobalSignSelection({
-    enabled: globalSignSelectionEnabled && !pathname?.startsWith("/embed"),
+    enabled: globalSignSelectionEnabled && !isHiddenRoute,
     isPanelOpen: bisindo3dOpen,
     onTranslate: handleGlobalTranslate,
   });
@@ -154,16 +214,6 @@ export default function FloatingAccessibility() {
     const savedGray = localStorage.getItem("a11y_gray") === "1";
     const savedLinks = localStorage.getItem("a11y_links") === "1";
 
-    if (savedFont !== null) {
-      const idx = Number(savedFont);
-      setFontSizeIndex(Number.isFinite(idx) ? Math.min(2, Math.max(0, idx)) : 0);
-    }
-    setReduceMotion(savedRM);
-    setDyslexiaMode(savedDyslexia);
-    setGrayscaleMode(savedGray);
-    setHighlightLinks(savedLinks);
-    setHapticFeedback(localStorage.getItem("a11y_haptic") === "1");
-
     applyDomClasses({
       font: Number(savedFont || 0),
       rm: savedRM,
@@ -173,6 +223,8 @@ export default function FloatingAccessibility() {
     });
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const p = window.location.pathname;
+      if (p.startsWith("/embed") || p.startsWith("/app") || p.startsWith("/admin")) return;
       if (e.altKey && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         setIsOpen((prev) => !prev);
@@ -207,23 +259,6 @@ export default function FloatingAccessibility() {
       unsubBisindo();
     };
   }, []);
-
-  const applyDomClasses = ({ font, rm, dyslexia, gray, links }: { font: number; rm: boolean; dyslexia: boolean; gray: boolean; links: boolean; }) => {
-    if (typeof document === "undefined") return;
-    const scales = [1, 1.15, 1.3];
-    const scale = scales[font] ?? 1;
-
-    (document.body.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(scale);
-    
-    document.documentElement.classList.toggle("a11y-reduce", rm);
-    document.documentElement.classList.toggle("a11y-dyslexia", dyslexia);
-    document.documentElement.classList.toggle("a11y-grayscale", gray);
-    document.documentElement.classList.toggle("a11y-highlight-links", links);
-
-    document.body.classList.toggle("a11y-reduce", rm);
-    document.body.classList.toggle("a11y-dyslexia", dyslexia);
-    document.body.classList.toggle("a11y-highlight-links", links);
-  };
 
   const handleFontChange = (idx: number) => {
     setFontSizeIndex(idx);
@@ -382,30 +417,7 @@ export default function FloatingAccessibility() {
     setBisindoInput("");
   };
 
-  const FeatureCard = ({ active, onClick, icon: Icon, title, subtitle, colorClass, shadowClass }: any) => {
-    return (
-      <button
-        onClick={onClick}
-        className="w-full flex items-center bg-white dark:bg-[#1f1f1f] rounded-[1.25rem] p-3 transition-all duration-300 hover:scale-[1.02] shadow-[0_8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.3)] border border-slate-50 dark:border-white/5"
-      >
-        <div className={`w-[46px] h-[46px] rounded-[14px] flex items-center justify-center shrink-0 transition-all duration-500 ${active ? `${colorClass} text-white ${shadowClass}` : 'bg-slate-100 dark:bg-white/5 text-slate-400 dark:text-slate-500'}`}>
-          <Icon className="w-5 h-5" />
-        </div>
-        <div className="ml-3.5 text-left flex-1 pr-2">
-          <div className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-tight">{title}</div>
-          <div className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5 flex items-center gap-1">
-            <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600"></span>
-            {subtitle}
-          </div>
-        </div>
-        <div className={`w-11 h-6 rounded-full flex items-center p-1 transition-colors duration-300 shrink-0 shadow-inner ${active ? 'bg-[#2a9d8f]' : 'bg-rose-500'}`}>
-          <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform duration-300 ${active ? 'translate-x-5' : 'translate-x-0'}`} />
-        </div>
-      </button>
-    );
-  };
-
-  if (pathname?.startsWith("/embed")) {
+  if (isHiddenRoute) {
     return null;
   }
 
