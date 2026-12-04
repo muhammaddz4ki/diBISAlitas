@@ -79,6 +79,15 @@ export function useBijalanDinoDetection(
     return 1.0;
   });
 
+  const [isCalibrated, setIsCalibrated] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(CALIBRATION_STORAGE_KEY) !== null;
+    } catch {
+      return false;
+    }
+  });
+
   const sessionRef = useRef<ort.InferenceSession | null>(null);
   const isInferringRef = useRef(false);
   const lastFinishedMsRef = useRef(0);
@@ -100,6 +109,7 @@ export function useBijalanDinoDetection(
     );
     calibrationScaleRef.current = nextScale;
     setCalibrationScale(nextScale);
+    setIsCalibrated(true);
     smoothZonesRef.current = null;
     if (typeof window !== "undefined") {
       try {
@@ -114,6 +124,7 @@ export function useBijalanDinoDetection(
   const resetCalibration = useCallback(() => {
     calibrationScaleRef.current = 1.0;
     setCalibrationScale(1.0);
+    setIsCalibrated(false);
     smoothZonesRef.current = null;
     if (typeof window !== "undefined") {
       try {
@@ -277,6 +288,7 @@ export function useBijalanDinoDetection(
     inferenceMs,
     fps,
     calibrationScale,
+    isCalibrated,
     calibrateAtDistance,
     resetCalibration,
     detectDinoFrame,
