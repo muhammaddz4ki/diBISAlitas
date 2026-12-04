@@ -176,11 +176,40 @@ export function useBijalanTTS() {
     [baseSpeed, isMuted]
   );
 
+  const speakAnnouncement = useCallback(
+    (message: string) => {
+      if (isMuted || !message) return;
+      if (typeof window === "undefined" || !window.speechSynthesis) return;
+
+      window.speechSynthesis.cancel();
+      lastUtteranceStartRef.current = Date.now();
+
+      const u = new SpeechSynthesisUtterance(message);
+      u.lang = "id-ID";
+      const idVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().includes("id"));
+      if (idVoice) u.voice = idVoice;
+      u.rate = baseSpeed;
+      u.pitch = 1.05;
+      u.volume = 1.0;
+      window.speechSynthesis.speak(u);
+    },
+    [baseSpeed, isMuted]
+  );
+
   const cancelTTS = useCallback(() => {
     if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
   }, []);
 
-  return { speakDetections, speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute };
+  return {
+    speakDetections,
+    speakDinoGuidance,
+    speakAnnouncement,
+    cancelTTS,
+    baseSpeed,
+    setBaseSpeed,
+    isMuted,
+    toggleMute,
+  };
 }

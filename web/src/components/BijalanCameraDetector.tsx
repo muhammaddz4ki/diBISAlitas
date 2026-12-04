@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Compass,
@@ -8,6 +8,8 @@ import {
   ArrowRight,
   ArrowUp,
   OctagonAlert,
+  RotateCcw,
+  Ruler,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -16,11 +18,29 @@ import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
 
+const emptySubscribe = () => () => {};
+
 export default function BijalanCameraDetector() {
   const { videoRef, cameraError, startCamera, stopCamera } = useBijalanCamera();
-  const { dinoResult, isModelLoading, loadError, detectDinoFrame } = useBijalanDinoDetection(videoRef, true);
-  const { speakDinoGuidance, cancelTTS, baseSpeed, setBaseSpeed, isMuted, toggleMute } =
-    useBijalanTTS();
+  const {
+    dinoResult,
+    isModelLoading,
+    loadError,
+    calibrationScale,
+    calibrateAtDistance,
+    resetCalibration,
+    detectDinoFrame,
+  } = useBijalanDinoDetection(videoRef, true);
+  const {
+    speakDinoGuidance,
+    speakAnnouncement,
+    cancelTTS,
+    baseSpeed,
+    setBaseSpeed,
+    isMuted,
+    toggleMute,
+  } = useBijalanTTS();
+  const isClientReady = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -59,6 +79,20 @@ export default function BijalanCameraDetector() {
     else setBaseSpeed(0.85);
   };
 
+  const isCalibrated = isClientReady && Math.abs(calibrationScale - 1.0) > 0.02;
+  const handleCalibrate30 = () => {
+    const ok = calibrateAtDistance(30);
+    if (ok) {
+      speakAnnouncement("Kalibrasi jarak 30 sentimeter berhasil disimpan.");
+    } else {
+      speakAnnouncement("Arahkan kamera ke benda sekitar 30 sentimeter lalu ketuk lagi.");
+    }
+  };
+  const handleResetCalibration = () => {
+    resetCalibration();
+    speakAnnouncement("Kalibrasi jarak dikembalikan ke standar.");
+  };
+
   const res = dinoResult;
   const level: 0 | 1 | 2 = res?.hazardLevel ?? 0;
   const accent = level === 2 ? "#E11D48" : level === 1 ? "#D97706" : "#059669";
@@ -89,6 +123,39 @@ export default function BijalanCameraDetector() {
 
       {/* Canvas Tersembunyi untuk Inferensi Unified DINOv2 */}
       <canvas ref={dinoWorkCanvasRef} width={DINO_INPUT_SIZE} height={DINO_INPUT_SIZE} className="hidden" />
+
+      {/* Kontrol Kalibrasi Cepat Aksesibel (Kiri Atas, Tombol >= 44px) */}
+      <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handleCalibrate30}
+          aria-label={
+            isCalibrated
+              ? `Kalibrasi jarak 30 sentimeter aktif pada skala ${calibrationScale.toFixed(2)} kali. Ketuk untuk kalibrasi ulang.`
+              : "Kalibrasi jarak 30 sentimeter. Arahkan ke benda sejauh 30 sentimeter lalu ketuk."
+          }
+          className={`min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 border backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition ${
+            isCalibrated
+              ? "bg-emerald-700/90 hover:bg-emerald-700 text-white border-emerald-300/60"
+              : "bg-slate-900/85 hover:bg-slate-900 text-white border-white/25"
+          }`}
+        >
+          <Ruler className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{isCalibrated ? `30cm · ${calibrationScale.toFixed(2)}x` : "Kalibrasi 30cm"}</span>
+        </button>
+
+        {isCalibrated && (
+          <button
+            type="button"
+            onClick={handleResetCalibration}
+            aria-label="Kembalikan kalibrasi jarak ke standar"
+            title="Reset kalibrasi jarak"
+            className="w-11 h-11 rounded-2xl flex items-center justify-center bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md shadow-lg active:scale-95 transition"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
 
       {/* Kontrol Suara Aksesibel (Kanan Atas, Tombol Besar >= 44px) */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-2">

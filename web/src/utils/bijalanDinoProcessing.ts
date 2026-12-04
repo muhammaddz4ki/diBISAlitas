@@ -12,6 +12,7 @@ const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
 export interface DinoPreprocessResult {
   tensor: Tensor;
   avgBrightness: number; // 0..255 untuk deteksi kondisi terlalu gelap
+  lumaData: Uint8Array; // 196x196 luminansi untuk deteksi lubang gelap & pola anak tangga
 }
 
 /**
@@ -30,6 +31,7 @@ export function extractDinoNchwTensor(
   const imageData = ctx.getImageData(0, 0, targetSize, targetSize).data;
   const area = targetSize * targetSize;
   const float32Data = new Float32Array(3 * area);
+  const lumaData = new Uint8Array(area);
 
   let brightnessSum = 0;
 
@@ -39,7 +41,9 @@ export function extractDinoNchwTensor(
     const g = imageData[p + 1];
     const b = imageData[p + 2];
 
-    brightnessSum += 0.299 * r + 0.587 * g + 0.114 * b;
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    lumaData[i] = Math.round(luma);
+    brightnessSum += luma;
 
     float32Data[i] = (r / 255.0 - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
     float32Data[i + area] = (g / 255.0 - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
@@ -49,5 +53,6 @@ export function extractDinoNchwTensor(
   return {
     tensor: new Tensor("float32", float32Data, [1, 3, targetSize, targetSize]),
     avgBrightness: brightnessSum / area,
+    lumaData,
   };
 }

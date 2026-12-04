@@ -3,6 +3,8 @@ import * as ort from "onnxruntime-web";
 import { DINO_INPUT_SIZE, extractDinoNchwTensor } from "../utils/bijalanDinoProcessing";
 import {
   analyzeFullDinoFrame,
+  MAX_CALIBRATION_SCALE,
+  MIN_CALIBRATION_SCALE,
   renderDinoHeatmap,
   type DinoNavigationResult,
 } from "../utils/bijalanDinoInference";
@@ -61,20 +63,28 @@ export function useBijalanDinoDetection(
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number>(0);
   const [fps, setFps] = useState<number>(0);
-  const [calibrationScale, setCalibrationScale] = useState<number>(1.0);
+  const [calibrationScale, setCalibrationScale] = useState<number>(() => {
+    if (typeof window === "undefined") return 1.0;
+    try {
+      const raw = window.localStorage.getItem(CALIBRATION_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          return Math.max(MIN_CALIBRATION_SCALE, Math.min(MAX_CALIBRATION_SCALE, parsed));
+        }
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return 1.0;
+  });
 
   const sessionRef = useRef<ort.InferenceSession | null>(null);
   const isInferringRef = useRef(false);
   const lastFinishedMsRef = useRef(0);
   const lastElapsedMsRef = useRef(0);
   const smoothZonesRef = useRef<{ leftCm: number; centerCm: number; rightCm: number; floorCm: number } | null>(null);
-  const calibrationScaleRef = useRef<number>(1.0);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(CALIBRATION_STORAGE_KEY);
-    }
-  }, []);
+  const calibrationScaleRef = useRef<number>(calibrationScale);
 
   useEffect(() => {
     calibrationScaleRef.current = calibrationScale;
@@ -84,10 +94,20 @@ export function useBijalanDinoDetection(
     const currentCenter = smoothZonesRef.current?.centerCm;
     if (!currentCenter || currentCenter <= 0) return false;
     const unscaledCenter = currentCenter / calibrationScaleRef.current;
-    const nextScale = Math.max(0.35, Math.min(2.5, Number((targetCm / unscaledCenter).toFixed(3))));
+    const nextScale = Math.max(
+      MIN_CALIBRATION_SCALE,
+      Math.min(MAX_CALIBRATION_SCALE, Number((targetCm / unscaledCenter).toFixed(3)))
+    );
     calibrationScaleRef.current = nextScale;
     setCalibrationScale(nextScale);
     smoothZonesRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(CALIBRATION_STORAGE_KEY, String(nextScale));
+      } catch {
+        // Abaikan jika localStorage penuh/dibatasi
+      }
+    }
     return true;
   }, []);
 
@@ -95,6 +115,13 @@ export function useBijalanDinoDetection(
     calibrationScaleRef.current = 1.0;
     setCalibrationScale(1.0);
     smoothZonesRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(CALIBRATION_STORAGE_KEY);
+      } catch {
+        // Abaikan jika localStorage tidak tersedia
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -182,15 +209,10 @@ export function useBijalanDinoDetection(
           workCanvas.height = size;
         }
 
-        const scale = Math.max(size / video.videoWidth, size / video.videoHeight);
-        const scaledW = video.videoWidth * scale;
-        const scaledH = video.videoHeight * scale;
-        const offsetX = (size - scaledW) / 2;
-        const offsetY = (size - scaledH) / 2;
+        // Skalakan full-frame ke 196x196 agar seluruh sudut kiri/kanan & lantai bawah terbaca tanpa crop atau bar hitam
+        ctx.drawImage(video, 0, 0, size, size);
 
-        ctx.drawImage(video, offsetX, offsetY, scaledW, scaledH);
-
-        const { tensor, avgBrightness } = extractDinoNchwTensor(workCanvas, size);
+        const { tensor, avgBrightness, lumaData } = extractDinoNchwTensor(workCanvas, size);
         const t0 = performance.now();
 
         const inName = session.inputNames[0] || "pixel_values";
@@ -220,7 +242,8 @@ export function useBijalanDinoDetection(
           size,
           avgBrightness,
           calScale,
-          smoothZonesRef.current
+          smoothZonesRef.current,
+          lumaData
         );
         smoothZonesRef.current = analysis.zones;
 
