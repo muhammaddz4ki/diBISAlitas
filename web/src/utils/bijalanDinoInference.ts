@@ -1,5 +1,13 @@
 import { DINO_INPUT_SIZE } from "./bijalanDinoProcessing";
-import { ADE20K_LABELS_ID, ADE20K_PASSABLE_IDS, IMAGENET_LABELS_ID } from "../lib/dinoLabels";
+import {
+  ADE20K_LABELS_EN,
+  ADE20K_LABELS_ID,
+  ADE20K_PASSABLE_IDS,
+  IMAGENET_LABELS_ID,
+  translateImageNetLabelToEn,
+} from "../lib/dinoLabels";
+
+export type DinoLanguage = "id" | "en";
 
 export type DinoRecommendedAction = "maju" | "geser_kiri" | "geser_kanan" | "berhenti";
 
@@ -14,6 +22,7 @@ export interface DinoZoneDistancesCm {
 
 export interface DinoDetectedObject {
   label: string;
+  canonicalLabel?: string;
   zone: "kiri" | "depan" | "kanan";
   distanceCm: number;
   confidence: number; // 0..1
@@ -197,7 +206,14 @@ function metersToCm(meters: number): number {
   return Math.max(MIN_DISTANCE_CM, Math.min(MAX_DISTANCE_CM, cm));
 }
 
-export function formatVoiceDistance(cm: number): string {
+export function formatVoiceDistance(cm: number, lang: DinoLanguage = "id"): string {
+  if (lang === "en") {
+    if (cm < 100) {
+      return `${cm} centimeters`;
+    }
+    const meters = (cm / 100).toFixed(1);
+    return `${meters} meters`;
+  }
   if (cm < 100) {
     return `${cm} sentimeter`;
   }
@@ -562,8 +578,9 @@ function analyzeFloorHazards(
   const upperSpread =
     Math.max(cMed[1], cMed[2], cMed[3], cMed[4]) - Math.min(cMed[0], cMed[1], cMed[2]);
   const upperAvg = (cMed[3] + cMed[4] + cMed[5]) / 3;
+  const detectedCanonical = detectedObject?.canonicalLabel ?? detectedObject?.label;
   const isSolidFlatWall =
-    detectedObject?.label === "dinding" && upperAvg < 165 && upperSpread < 32;
+    detectedCanonical === "dinding" && upperAvg < 165 && upperSpread < 32;
 
   if (!isSolidFlatWall && cMed[0] <= 260) {
     // 1) Deteksi Lubang dari Cekungan 2D Peta Kedalaman (tengah lebih dalam daripada bibir kiri, kanan, & bawah)
@@ -731,7 +748,8 @@ export function extractDinoObjectFromVision(
   depthData: Float32Array,
   zones: DinoZoneDistancesCm,
   depthSize: number = DINO_INPUT_SIZE,
-  calibrationScale: number = 1.0
+  calibrationScale: number = 1.0,
+  lang: DinoLanguage = "id"
 ): DinoDetectedObject | null {
   let bestSegObj: DinoDetectedObject | null = null;
 
@@ -812,8 +830,12 @@ export function extractDinoObjectFromVision(
         zone === "depan"
           ? Math.round(0.65 * objP25 + 0.35 * zones.centerCm)
           : Math.round(objP25);
+      const canonicalSegLabel = ADE20K_LABELS_ID[bestId] || "objek";
+      const displaySegLabel =
+        lang === "en" ? ADE20K_LABELS_EN[bestId] || "object" : canonicalSegLabel;
       bestSegObj = {
-        label: ADE20K_LABELS_ID[bestId] || "objek",
+        label: displaySegLabel,
+        canonicalLabel: canonicalSegLabel,
         zone,
         distanceCm: zoneDistCm,
         confidence: Math.min(0.99, Number((bestScore / 15).toFixed(2))),
@@ -840,8 +862,10 @@ export function extractDinoObjectFromVision(
     const prob = 1 / sumExp;
 
     if (prob >= 0.25) {
+      const rawClsLabel = IMAGENET_LABELS_ID[bestIdx] || "objek";
       topClsObj = {
-        label: IMAGENET_LABELS_ID[bestIdx] || "objek",
+        label: lang === "en" ? translateImageNetLabelToEn(rawClsLabel) : rawClsLabel,
+        canonicalLabel: rawClsLabel,
         zone: "depan",
         distanceCm: zones.centerCm,
         confidence: Number(prob.toFixed(2)),
@@ -853,11 +877,12 @@ export function extractDinoObjectFromVision(
   // Prioritaskan objek spesifik dari ImageNet jika sangat yakin (>= 38%) dan segmentasi hanya melihat dinding/benda generik,
   // atau jika tidak ada hasil segmentasi.
   if (topClsObj && topClsObj.confidence >= 0.38) {
+    const segCanonical = bestSegObj?.canonicalLabel ?? bestSegObj?.label;
     if (
       !bestSegObj ||
-      bestSegObj.label === "dinding" ||
-      bestSegObj.label === "alas tiang" ||
-      bestSegObj.label === "papan tanda"
+      segCanonical === "dinding" ||
+      segCanonical === "alas tiang" ||
+      segCanonical === "papan tanda"
     ) {
       return topClsObj;
     }
@@ -877,7 +902,8 @@ export function analyzeFullDinoFrame(
   avgBrightness: number = 128,
   calibrationScale: number = 1.0,
   prevZones: DinoZoneDistancesCm | null = null,
-  lumaData?: Uint8Array | null
+  lumaData?: Uint8Array | null,
+  lang: DinoLanguage = "id"
 ): DinoNavigationResult {
   const isTooDark = avgBrightness < 22;
 
@@ -923,7 +949,8 @@ export function analyzeFullDinoFrame(
     depthData,
     zones,
     size,
-    calibrationScale
+    calibrationScale,
+    lang
   );
 
   const { alert: floorAlert, hazardCm: floorHazardCm } = analyzeFloorHazards(
@@ -938,6 +965,8 @@ export function analyzeFullDinoFrame(
     calibrationScale
   );
 
+  const isEn = lang === "en";
+
   if (isTooDark) {
     return {
       hazardLevel: 1,
@@ -947,9 +976,13 @@ export function analyzeFullDinoFrame(
       isTooDark: true,
       zones,
       detectedObject: null,
-      headline: "Cahaya Terlalu Gelap",
-      subtitle: "Nyalakan senter atau pindah ke tempat lebih terang.",
-      speechText: "Pencahayaan terlalu gelap, kamera kurang jelas. Harap hati-hati.",
+      headline: isEn ? "Too Dark" : "Cahaya Terlalu Gelap",
+      subtitle: isEn
+        ? "Turn on a flashlight or move to a brighter area."
+        : "Nyalakan senter atau pindah ke tempat lebih terang.",
+      speechText: isEn
+        ? "Lighting is too dark, camera cannot see clearly. Please be careful."
+        : "Pencahayaan terlalu gelap, kamera kurang jelas. Harap hati-hati.",
     };
   }
   const objName = detectedObject
@@ -960,22 +993,29 @@ export function analyzeFullDinoFrame(
   const centerDanger = zones.centerCm < DANGER_CM;
   const leftDanger = zones.leftCm < DANGER_CM;
   const rightDanger = zones.rightCm < DANGER_CM;
-  const centerVoice = formatVoiceDistance(zones.centerCm);
-  const objPhrase = objName ? `${objName} ` : "halangan ";
+  const centerVoice = formatVoiceDistance(zones.centerCm, lang);
+  const objPhrase = objName ? `${objName} ` : isEn ? "obstacle " : "halangan ";
+  const objPhraseLower = objName ? `${objName.toLowerCase()} ` : isEn ? "an obstacle " : "halangan ";
 
+  const canonicalObj = detectedObject?.canonicalLabel ?? detectedObject?.label;
   const hasSolidNonStairObstacleInFront =
     Boolean(detectedObject) &&
-    !NON_SOLID_FLOOR_STAIR_LABELS.has(detectedObject!.label) &&
-    !(detectedObject!.label === "dinding" && zones.centerCm > 105);
+    Boolean(canonicalObj) &&
+    !NON_SOLID_FLOOR_STAIR_LABELS.has(canonicalObj!) &&
+    !(canonicalObj === "dinding" && zones.centerCm > 105);
 
   const imminentSolidCollision = centerDanger && hasSolidNonStairObstacleInFront;
 
   // Prioritaskan bahaya jatuh di jalur lantai (lubang / tangga turun / turunan) kecuali ada tabrakan benda tepat di depan dada
   if (!imminentSolidCollision && floorAlert === "lubang") {
     const distCm = floorHazardCm ?? zones.floorCm;
-    const distVoice = formatVoiceDistance(distCm);
+    const distVoice = formatVoiceDistance(distCm, lang);
     const stopNow = distCm < 150;
-    const speechText = stopNow
+    const speechText = isEn
+      ? stopNow
+        ? `Warning! Hole about ${distVoice} ahead, stop.`
+        : `Careful! Hole about ${distVoice} ahead.`
+      : stopNow
       ? `Awas! Ada lubang sekitar ${distVoice} di jalur depan, berhenti.`
       : `Hati-hati! Ada lubang sekitar ${distVoice} di jalur depan.`;
     return {
@@ -986,7 +1026,13 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: stopNow ? `Berhenti · Ada Lubang (${distCm} cm)` : `Waspada Lubang (${distCm} cm)`,
+      headline: isEn
+        ? stopNow
+          ? `Stop · Hole (${distCm} cm)`
+          : `Hole Ahead (${distCm} cm)`
+        : stopNow
+        ? `Berhenti · Ada Lubang (${distCm} cm)`
+        : `Waspada Lubang (${distCm} cm)`,
       subtitle: speechText,
       speechText,
     };
@@ -994,9 +1040,13 @@ export function analyzeFullDinoFrame(
 
   if (!imminentSolidCollision && floorAlert === "tangga_turun") {
     const distCm = floorHazardCm ?? zones.floorCm;
-    const distVoice = formatVoiceDistance(distCm);
+    const distVoice = formatVoiceDistance(distCm, lang);
     const stopNow = distCm < 125;
-    const speechText = stopNow
+    const speechText = isEn
+      ? stopNow
+        ? `Warning! Stairs going down about ${distVoice} ahead, please stop.`
+        : `Careful, stairs going down about ${distVoice} ahead.`
+      : stopNow
       ? `Awas! Ada tangga turun sekitar ${distVoice} di depan, berhenti dulu.`
       : `Hati-hati, ada tangga turun sekitar ${distVoice} di depan.`;
     return {
@@ -1007,7 +1057,13 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: stopNow ? `Awas! Tangga Turun (${distCm} cm)` : `Waspada Tangga Turun (${distCm} cm)`,
+      headline: isEn
+        ? stopNow
+          ? `Warning! Stairs Down (${distCm} cm)`
+          : `Stairs Down Ahead (${distCm} cm)`
+        : stopNow
+        ? `Awas! Tangga Turun (${distCm} cm)`
+        : `Waspada Tangga Turun (${distCm} cm)`,
       subtitle: speechText,
       speechText,
     };
@@ -1015,9 +1071,13 @@ export function analyzeFullDinoFrame(
 
   if (!imminentSolidCollision && floorAlert === "turunan") {
     const distCm = floorHazardCm ?? zones.floorCm;
-    const distVoice = formatVoiceDistance(distCm);
+    const distVoice = formatVoiceDistance(distCm, lang);
     const stopNow = distCm < 120;
-    const speechText = stopNow
+    const speechText = isEn
+      ? stopNow
+        ? `Warning! Steep drop-off about ${distVoice} ahead, please stop.`
+        : `Careful, drop-off about ${distVoice} ahead.`
+      : stopNow
       ? `Awas! Ada turunan tajam sekitar ${distVoice} di depan, berhenti dulu.`
       : `Hati-hati, ada turunan sekitar ${distVoice} di depan.`;
     return {
@@ -1028,7 +1088,13 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: stopNow ? `Awas! Turunan (${distCm} cm)` : `Waspada Turunan (${distCm} cm)`,
+      headline: isEn
+        ? stopNow
+          ? `Warning! Drop-off (${distCm} cm)`
+          : `Drop-off Ahead (${distCm} cm)`
+        : stopNow
+        ? `Awas! Turunan (${distCm} cm)`
+        : `Waspada Turunan (${distCm} cm)`,
       subtitle: speechText,
       speechText,
     };
@@ -1040,7 +1106,9 @@ export function analyzeFullDinoFrame(
     const rightClearer = zones.rightCm > zones.leftCm + CLEAR_MARGIN_CM;
 
     if (leftDanger && rightDanger && centerDanger) {
-      const speechText = `Berhenti, ada ${objPhrase}${centerVoice} di depan, jalan sempit.`;
+      const speechText = isEn
+        ? `Stop, ${objPhraseLower}${centerVoice} ahead, narrow path.`
+        : `Berhenti, ada ${objPhrase}${centerVoice} di depan, jalan sempit.`;
       return {
         hazardLevel: 2,
         recommendedAction: "berhenti",
@@ -1049,14 +1117,18 @@ export function analyzeFullDinoFrame(
         isTooDark: false,
         zones,
         detectedObject,
-        headline: `Berhenti · ${objName ?? "Jalan Tertutup"} (${zones.centerCm} cm)`,
+        headline: isEn
+          ? `Stop · ${objName ?? "Path Blocked"} (${zones.centerCm} cm)`
+          : `Berhenti · ${objName ?? "Jalan Tertutup"} (${zones.centerCm} cm)`,
         subtitle: speechText,
         speechText,
       };
     }
 
     if (rightClearer && !rightDanger) {
-      const speechText = `${centerDanger ? "Awas! Ada " : "Ada "}${objPhrase}${centerVoice} di depan, geser ke kanan.`;
+      const speechText = isEn
+        ? `${centerDanger ? "Warning! " : ""}${objPhrase}${centerVoice} ahead, move right.`
+        : `${centerDanger ? "Awas! Ada " : "Ada "}${objPhrase}${centerVoice} di depan, geser ke kanan.`;
       return {
         hazardLevel: centerDanger ? 2 : 1,
         recommendedAction: "geser_kanan",
@@ -1065,14 +1137,18 @@ export function analyzeFullDinoFrame(
         isTooDark: false,
         zones,
         detectedObject,
-        headline: `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kanan`,
+        headline: isEn
+          ? `${objName ?? "Obstacle"} (${zones.centerCm} cm) · Move Right`
+          : `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kanan`,
         subtitle: speechText,
         speechText,
       };
     }
 
     if (leftClearer && !leftDanger) {
-      const speechText = `${centerDanger ? "Awas! Ada " : "Ada "}${objPhrase}${centerVoice} di depan, geser ke kiri.`;
+      const speechText = isEn
+        ? `${centerDanger ? "Warning! " : ""}${objPhrase}${centerVoice} ahead, move left.`
+        : `${centerDanger ? "Awas! Ada " : "Ada "}${objPhrase}${centerVoice} di depan, geser ke kiri.`;
       return {
         hazardLevel: centerDanger ? 2 : 1,
         recommendedAction: "geser_kiri",
@@ -1081,14 +1157,18 @@ export function analyzeFullDinoFrame(
         isTooDark: false,
         zones,
         detectedObject,
-        headline: `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kiri`,
+        headline: isEn
+          ? `${objName ?? "Obstacle"} (${zones.centerCm} cm) · Move Left`
+          : `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kiri`,
         subtitle: speechText,
         speechText,
       };
     }
 
     if (!rightDanger && zones.rightCm >= zones.leftCm) {
-      const speechText = `Ada ${objPhrase}${centerVoice} di depan, coba geser ke kanan.`;
+      const speechText = isEn
+        ? `${objPhrase}${centerVoice} ahead, try moving right.`
+        : `Ada ${objPhrase}${centerVoice} di depan, coba geser ke kanan.`;
       return {
         hazardLevel: centerDanger ? 2 : 1,
         recommendedAction: "geser_kanan",
@@ -1097,14 +1177,18 @@ export function analyzeFullDinoFrame(
         isTooDark: false,
         zones,
         detectedObject,
-        headline: `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kanan`,
+        headline: isEn
+          ? `${objName ?? "Obstacle"} (${zones.centerCm} cm) · Move Right`
+          : `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kanan`,
         subtitle: speechText,
         speechText,
       };
     }
 
     if (!leftDanger) {
-      const speechText = `Ada ${objPhrase}${centerVoice} di depan, coba geser ke kiri.`;
+      const speechText = isEn
+        ? `${objPhrase}${centerVoice} ahead, try moving left.`
+        : `Ada ${objPhrase}${centerVoice} di depan, coba geser ke kiri.`;
       return {
         hazardLevel: centerDanger ? 2 : 1,
         recommendedAction: "geser_kiri",
@@ -1113,13 +1197,17 @@ export function analyzeFullDinoFrame(
         isTooDark: false,
         zones,
         detectedObject,
-        headline: `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kiri`,
+        headline: isEn
+          ? `${objName ?? "Obstacle"} (${zones.centerCm} cm) · Move Left`
+          : `Ada ${objName ?? "Halangan"} (${zones.centerCm} cm) · Geser Kiri`,
         subtitle: speechText,
         speechText,
       };
     }
 
-    const speechText = `Berhenti, ada ${objPhrase}${centerVoice} di depan.`;
+    const speechText = isEn
+      ? `Stop, ${objPhraseLower}${centerVoice} ahead.`
+      : `Berhenti, ada ${objPhrase}${centerVoice} di depan.`;
     return {
       hazardLevel: 2,
       recommendedAction: "berhenti",
@@ -1128,7 +1216,9 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: `Berhenti · ${objName ?? "Halangan"} (${zones.centerCm} cm)`,
+      headline: isEn
+        ? `Stop · ${objName ?? "Obstacle"} (${zones.centerCm} cm)`
+        : `Berhenti · ${objName ?? "Halangan"} (${zones.centerCm} cm)`,
       subtitle: speechText,
       speechText,
     };
@@ -1136,7 +1226,10 @@ export function analyzeFullDinoFrame(
 
   // Kasus 2: Jalur tengah aman, tetapi ada benda rendah tepat di depan kaki
   if (floorAlert === "rintangan_bawah") {
-    const speechText = `Hati-hati, ada benda rendah sekitar ${formatVoiceDistance(zones.floorCm)} di lantai depan.`;
+    const floorVoice = formatVoiceDistance(zones.floorCm, lang);
+    const speechText = isEn
+      ? `Careful, low obstacle about ${floorVoice} on the floor ahead.`
+      : `Hati-hati, ada benda rendah sekitar ${floorVoice} di lantai depan.`;
     return {
       hazardLevel: 1,
       recommendedAction: "maju",
@@ -1145,7 +1238,7 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: `Waspada Benda Rendah (${zones.floorCm} cm)`,
+      headline: isEn ? `Low Obstacle (${zones.floorCm} cm)` : `Waspada Benda Rendah (${zones.floorCm} cm)`,
       subtitle: speechText,
       speechText,
     };
@@ -1153,7 +1246,10 @@ export function analyzeFullDinoFrame(
 
   // Kasus 3: Jalur tengah aman, sisi kiri/kanan mepet
   if (leftDanger && !rightDanger) {
-    const speechText = `Sisi kiri dekat sekitar ${formatVoiceDistance(zones.leftCm)}, sedikit geser ke kanan.`;
+    const leftVoice = formatVoiceDistance(zones.leftCm, lang);
+    const speechText = isEn
+      ? `Left side close about ${leftVoice}, move slightly right.`
+      : `Sisi kiri dekat sekitar ${leftVoice}, sedikit geser ke kanan.`;
     return {
       hazardLevel: 1,
       recommendedAction: "geser_kanan",
@@ -1162,14 +1258,17 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: "Sisi Kiri Dekat · Geser Kanan",
+      headline: isEn ? "Left Side Close · Move Right" : "Sisi Kiri Dekat · Geser Kanan",
       subtitle: speechText,
       speechText,
     };
   }
 
   if (rightDanger && !leftDanger) {
-    const speechText = `Sisi kanan dekat sekitar ${formatVoiceDistance(zones.rightCm)}, sedikit geser ke kiri.`;
+    const rightVoice = formatVoiceDistance(zones.rightCm, lang);
+    const speechText = isEn
+      ? `Right side close about ${rightVoice}, move slightly left.`
+      : `Sisi kanan dekat sekitar ${rightVoice}, sedikit geser ke kiri.`;
     return {
       hazardLevel: 1,
       recommendedAction: "geser_kiri",
@@ -1178,16 +1277,24 @@ export function analyzeFullDinoFrame(
       isTooDark: false,
       zones,
       detectedObject,
-      headline: "Sisi Kanan Dekat · Geser Kiri",
+      headline: isEn ? "Right Side Close · Move Left" : "Sisi Kanan Dekat · Geser Kiri",
       subtitle: speechText,
       speechText,
     };
   }
 
+  const zoneEn =
+    detectedObject?.zone === "kiri" ? "left" : detectedObject?.zone === "kanan" ? "right" : "front";
   const safeSpeech = objName
     ? detectedObject && detectedObject.zone !== "depan"
-      ? `Jalur depan aman, terlihat ${objName.toLowerCase()} di ${detectedObject.zone} sekitar ${formatVoiceDistance(detectedObject.distanceCm)}.`
+      ? isEn
+        ? `Path ahead is clear, ${objName.toLowerCase()} on the ${zoneEn} about ${formatVoiceDistance(detectedObject.distanceCm, lang)}.`
+        : `Jalur depan aman, terlihat ${objName.toLowerCase()} di ${detectedObject.zone} sekitar ${formatVoiceDistance(detectedObject.distanceCm, lang)}.`
+      : isEn
+      ? `Path ahead is clear, ${objName.toLowerCase()} about ${centerVoice}.`
       : `Jalur depan aman, terlihat ${objName.toLowerCase()} sekitar ${centerVoice}.`
+    : isEn
+    ? `Path ahead is clear, ${centerVoice}.`
     : `Jalur depan aman, ${centerVoice}.`;
   return {
     hazardLevel: 0,
@@ -1197,7 +1304,13 @@ export function analyzeFullDinoFrame(
     isTooDark: false,
     zones,
     detectedObject,
-    headline: objName ? `Jalur Aman · ${objName}` : "Jalur Depan Aman",
+    headline: objName
+      ? isEn
+        ? `Path Clear · ${objName}`
+        : `Jalur Aman · ${objName}`
+      : isEn
+      ? "Path Ahead Clear"
+      : "Jalur Depan Aman",
     subtitle: safeSpeech,
     speechText: safeSpeech,
   };

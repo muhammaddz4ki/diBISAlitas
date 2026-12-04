@@ -1,18 +1,29 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 import { BijalanDetectionResult } from "../utils/bijalanYoloInference";
-import type { DinoNavigationResult } from "../utils/bijalanDinoInference";
+import type { DinoLanguage, DinoNavigationResult } from "../utils/bijalanDinoInference";
 
 /** Ukuran ruang koordinat model (piksel) */
 const FRAME = 640;
 
+function pickVoiceForLanguage(lang: DinoLanguage): SpeechSynthesisVoice | undefined {
+  if (typeof window === "undefined" || !window.speechSynthesis) return undefined;
+  const voices = window.speechSynthesis.getVoices();
+  const prefix = lang === "en" ? "en" : "id";
+  return (
+    voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ??
+    voices.find((v) => v.lang.toLowerCase().includes(prefix))
+  );
+}
+
 /**
  * Panduan suara BiJALAN yang lebih cerdas untuk tunanetra:
+ * - Mendukung dwibahasa (Indonesia `id-ID` dan Inggris `en-US`) mengikuti LanguageSwitcher.
  * - Memilih rintangan paling GENTING (kombinasi kedekatan + berada di jalur/tengah).
- * - Menyebut ARAH (kiri / depan / kanan) dan JARAK berjenjang (agak jauh / dekat / sangat dekat).
+ * - Menyebut ARAH (kiri / depan / kanan) dan JARAK.
  * - Getar (Android) & nada/kecepatan bicara meningkat saat sangat dekat.
  * - Throttle adaptif: makin dekat, makin sering diperingatkan.
  */
-export function useBijalanTTS() {
+export function useBijalanTTS(language: DinoLanguage = "id") {
   const lastSpokenTimeRef = useRef<Record<string, number>>({});
   const lastUtteranceStartRef = useRef<number>(0);
 
@@ -35,6 +46,14 @@ export function useBijalanTTS() {
     window.speechSynthesis.onvoiceschanged = loadVoices;
     loadVoices();
   }, []);
+
+  useEffect(() => {
+    // Hentikan ucapan lama saat pengguna mengganti bahasa ID <-> EN agar suara baru langsung aktif
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    lastSpokenTimeRef.current = {};
+  }, [language]);
 
   const speakDetections = useCallback(
     (detections: BijalanDetectionResult[], physicalDistanceCm?: number | null) => {
@@ -146,14 +165,17 @@ export function useBijalanTTS() {
       if (physicalDistanceCm !== null && physicalDistanceCm !== undefined && physicalDistanceCm > 0 && physicalDistanceCm < 80) {
         level = 2;
         if (!text) {
-          text = `Awas! Ada halangan ${physicalDistanceCm} sentimeter di depan.`;
+          text =
+            language === "en"
+              ? `Warning! Obstacle ${physicalDistanceCm} centimeters ahead.`
+              : `Awas! Ada halangan ${physicalDistanceCm} sentimeter di depan.`;
         }
       }
 
       if (!text) return;
 
       const objKey = result.detectedObject?.label ?? "none";
-      const key = `__dino_${result.recommendedAction}_${objKey}_${result.floorAlert}_${result.isTooDark ? "dark" : level === 0 ? "safe" : "obs"}`;
+      const key = `__dino_${language}_${result.recommendedAction}_${objKey}_${result.floorAlert}_${result.isTooDark ? "dark" : level === 0 ? "safe" : "obs"}`;
       const throttle = level === 2 ? 1400 : level === 1 ? 2500 : 5000;
       if (now - (lastSpokenTimeRef.current[key] ?? 0) < throttle) return;
       lastSpokenTimeRef.current[key] = now;
@@ -165,15 +187,15 @@ export function useBijalanTTS() {
       }
 
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = "id-ID";
-      const idVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().includes("id"));
-      if (idVoice) u.voice = idVoice;
+      u.lang = language === "en" ? "en-US" : "id-ID";
+      const preferredVoice = pickVoiceForLanguage(language);
+      if (preferredVoice) u.voice = preferredVoice;
       u.rate = level === 2 ? baseSpeed + 0.1 : baseSpeed;
       u.pitch = level === 2 ? 1.2 : 1.0;
       u.volume = 1.0;
       window.speechSynthesis.speak(u);
     },
-    [baseSpeed, isMuted]
+    [baseSpeed, isMuted, language]
   );
 
   const speakAnnouncement = useCallback(
@@ -185,15 +207,15 @@ export function useBijalanTTS() {
       lastUtteranceStartRef.current = Date.now();
 
       const u = new SpeechSynthesisUtterance(message);
-      u.lang = "id-ID";
-      const idVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().includes("id"));
-      if (idVoice) u.voice = idVoice;
+      u.lang = language === "en" ? "en-US" : "id-ID";
+      const preferredVoice = pickVoiceForLanguage(language);
+      if (preferredVoice) u.voice = preferredVoice;
       u.rate = baseSpeed;
       u.pitch = 1.05;
       u.volume = 1.0;
       window.speechSynthesis.speak(u);
     },
-    [baseSpeed, isMuted]
+    [baseSpeed, isMuted, language]
   );
 
   const cancelTTS = useCallback(() => {

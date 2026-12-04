@@ -6,6 +6,7 @@ import {
   MAX_CALIBRATION_SCALE,
   MIN_CALIBRATION_SCALE,
   renderDinoHeatmap,
+  type DinoLanguage,
   type DinoNavigationResult,
 } from "../utils/bijalanDinoInference";
 
@@ -55,7 +56,8 @@ async function createVerifiedSession(
 
 export function useBijalanDinoDetection(
   videoRef: React.RefObject<HTMLVideoElement | null>,
-  enabled: boolean
+  enabled: boolean,
+  language: DinoLanguage = "id"
 ) {
   const [dinoResult, setDinoResult] = useState<DinoNavigationResult | null>(null);
   const [isModelLoading, setIsModelLoading] = useState(false);
@@ -94,10 +96,15 @@ export function useBijalanDinoDetection(
   const lastElapsedMsRef = useRef(0);
   const smoothZonesRef = useRef<{ leftCm: number; centerCm: number; rightCm: number; floorCm: number } | null>(null);
   const calibrationScaleRef = useRef<number>(calibrationScale);
+  const languageRef = useRef<DinoLanguage>(language);
 
   useEffect(() => {
     calibrationScaleRef.current = calibrationScale;
   }, [calibrationScale]);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const calibrateAtDistance = useCallback((targetCm: number = 30) => {
     const currentCenter = smoothZonesRef.current?.centerCm;
@@ -254,7 +261,8 @@ export function useBijalanDinoDetection(
           avgBrightness,
           calScale,
           smoothZonesRef.current,
-          lumaData
+          lumaData,
+          languageRef.current
         );
         smoothZonesRef.current = analysis.zones;
 

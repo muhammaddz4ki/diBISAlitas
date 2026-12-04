@@ -1,6 +1,86 @@
 // Label resmi 150 kelas ADE20K (untuk DINOv2 Semantic Segmentation) & 1000 kelas ImageNet (untuk DINOv2 Linear Classifier).
 export const ADE20K_LABELS_ID: string[] = ["dinding", "gedung", "langit", "lantai", "pohon", "langit-langit", "jalan", "kasur", "jendela", "rumput", "lemari", "trotoar", "orang", "tanah", "pintu", "meja", "gunung", "tanaman", "tirai", "kursi", "mobil", "air", "lukisan", "sofa", "rak", "rumah", "laut", "cermin", "karpet", "lapangan", "kursi santai", "tempat duduk", "pagar", "meja kerja", "batu", "lemari pakaian", "lampu", "bak mandi", "pegangan tangga", "bantal kursi", "alas tiang", "kotak", "pilar tiang", "papan tanda", "laci", "meja kasir", "pasir", "wastafel", "gedung tinggi", "perapian", "kulkas", "tribun", "jalur setapak", "tangga", "landasan", "lemari kaca", "meja biliar", "bantal", "pintu kasa", "tangga", "sungai", "jembatan", "rak buku", "tirai jendela", "meja tamu", "toilet", "bunga", "buku", "bukit", "bangku", "meja dapur", "kompor", "pohon palem", "meja dapur", "komputer", "kursi putar", "perahu", "meja bar", "mesin gim", "gubuk", "bus", "handuk", "lampu", "truk", "menara", "lampu gantung", "kanopi", "tiang lampu", "stan", "televisi", "pesawat", "jalan tanah", "pakaian", "tiang", "tanah", "pegangan tangga", "eskalator", "bangku kecil", "botol", "lemari makan", "poster", "panggung", "mobil van", "kapal", "air mancur", "ban berjalan", "kanopi", "mesin cuci", "mainan", "kolam renang", "bangku", "tong", "keranjang", "air terjun", "tenda", "tas", "sepeda motor", "buaian", "oven", "bola", "makanan", "undakan", "tangki", "papan toko", "microwave", "pot", "hewan", "sepeda", "danau", "mesin cuci piring", "layar", "selimut", "patung", "tudung", "lampu dinding", "vas bunga", "lampu lalu lintas", "nampan", "tempat sampah", "kipas angin", "dermaga", "layar monitor", "piring", "monitor", "papan pengumuman", "pancuran", "pemanas", "gelas kaca", "jam", "bendera"];
 
+export const ADE20K_LABELS_EN: string[] = [
+  "wall", "building", "sky", "floor", "tree", "ceiling", "road", "bed", "window", "grass",
+  "cabinet", "sidewalk", "person", "ground", "door", "table", "mountain", "plant", "curtain", "chair",
+  "car", "water", "painting", "sofa", "shelf", "house", "sea", "mirror", "rug", "field",
+  "armchair", "seat", "fence", "desk", "rock", "wardrobe", "lamp", "bathtub", "railing", "cushion",
+  "pedestal", "box", "pillar", "signboard", "chest of drawers", "counter", "sand", "sink", "skyscraper", "fireplace",
+  "refrigerator", "grandstand", "path", "stairs", "runway", "case", "pool table", "pillow", "screen door", "stairway",
+  "river", "bridge", "bookcase", "blind", "coffee table", "toilet", "flower", "book", "hill", "bench",
+  "countertop", "stove", "palm tree", "kitchen island", "computer", "swivel chair", "boat", "bar", "arcade machine", "hovel",
+  "bus", "towel", "light", "truck", "tower", "chandelier", "awning", "streetlight", "booth", "television",
+  "airplane", "dirt track", "clothes", "pole", "soil", "bannister", "escalator", "ottoman", "bottle", "buffet",
+  "poster", "stage", "van", "ship", "fountain", "conveyor belt", "canopy", "washer", "plaything", "swimming pool",
+  "stool", "barrel", "basket", "waterfall", "tent", "bag", "motorbike", "cradle", "oven", "ball",
+  "food", "step", "tank", "trade name", "microwave", "pot", "animal", "bicycle", "lake", "dishwasher",
+  "screen", "blanket", "sculpture", "hood", "sconce", "vase", "traffic light", "tray", "trash can", "fan",
+  "pier", "crt screen", "plate", "monitor", "bulletin board", "shower", "radiator", "glass", "clock", "flag",
+];
+
+const IMAGENET_ID_TO_EN: Record<string, string> = {
+  "tempat sampah": "trash can",
+  "tas ransel": "backpack",
+  kursi: "chair",
+  botol: "bottle",
+  sepeda: "bicycle",
+  "rak buku": "bookcase",
+  kardus: "carton",
+  ponsel: "phone",
+  cangkir: "cup",
+  tongkat: "stick",
+  "meja kerja": "desk",
+  komputer: "computer",
+  "jam tangan": "watch",
+  "meja makan": "dining table",
+  "kipas angin": "fan",
+  "kursi lipat": "folding chair",
+  helm: "helmet",
+  kasur: "bed",
+  "mesin kopi": "coffee maker",
+  pengering: "hair dryer",
+  sepatu: "shoe",
+  "sepeda motor": "motorbike",
+  kemasan: "package",
+  tisu: "tissue",
+  "bangku taman": "park bench",
+  "meteran parkir": "parking meter",
+  "botol kecil": "pill bottle",
+  bantal: "pillow",
+  "kantong plastik": "plastic bag",
+  "botol minuman": "bottle",
+  "pot tanaman": "flowerpot",
+  kulkas: "refrigerator",
+  "kursi goyang": "rocking chair",
+  layar: "screen",
+  "keranjang belanja": "shopping basket",
+  "troli belanja": "shopping cart",
+  "pintu geser": "sliding door",
+  kacamata: "glasses",
+  "kacamata hitam": "sunglasses",
+  televisi: "television",
+  pemanggang: "toaster",
+  "pintu putar": "turnstile",
+  payung: "umbrella",
+  "vas bunga": "vase",
+  "jam dinding": "wall clock",
+  dompet: "wallet",
+  wastafel: "sink",
+  "botol air": "water bottle",
+  teko: "teapot",
+  "layar web": "screen",
+  "rambu jalan": "street sign",
+  "lampu lalu lintas": "traffic light",
+  buku: "book",
+  gelas: "glass",
+  jam: "clock",
+};
+
+export function translateImageNetLabelToEn(label: string): string {
+  return IMAGENET_ID_TO_EN[label] ?? label;
+}
+
 // Kelas permukaan/latar yang diabaikan saat memilih nama objek halangan utama (kecuali dinding dekat)
 export const ADE20K_PASSABLE_IDS = new Set<number>([
   2,  // langit

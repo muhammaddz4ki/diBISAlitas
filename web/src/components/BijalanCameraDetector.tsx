@@ -16,10 +16,13 @@ import { useBijalanCamera } from "../hooks/useBijalanCamera";
 import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
+import { useLanguage } from "@/lib/LanguageContext";
 
 const emptySubscribe = () => () => {};
 
 export default function BijalanCameraDetector() {
+  const { language } = useLanguage();
+  const isEn = language === "en";
   const { videoRef, cameraError, startCamera, stopCamera } = useBijalanCamera();
   const {
     dinoResult,
@@ -28,7 +31,7 @@ export default function BijalanCameraDetector() {
     isCalibrated,
     calibrateAtDistance,
     detectDinoFrame,
-  } = useBijalanDinoDetection(videoRef, true);
+  } = useBijalanDinoDetection(videoRef, true, language);
   const {
     speakDinoGuidance,
     speakAnnouncement,
@@ -37,7 +40,7 @@ export default function BijalanCameraDetector() {
     setBaseSpeed,
     isMuted,
     toggleMute,
-  } = useBijalanTTS();
+  } = useBijalanTTS(language);
   const isClientReady = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -70,7 +73,17 @@ export default function BijalanCameraDetector() {
     }
   }, [dinoResult, speakDinoGuidance]);
 
-  const speedLabel = baseSpeed < 0.95 ? "Pelan" : baseSpeed > 1.2 ? "Cepat" : "Normal";
+  const speedLabel = isEn
+    ? baseSpeed < 0.95
+      ? "Slow"
+      : baseSpeed > 1.2
+      ? "Fast"
+      : "Normal"
+    : baseSpeed < 0.95
+    ? "Pelan"
+    : baseSpeed > 1.2
+    ? "Cepat"
+    : "Normal";
   const cycleSpeed = () => {
     if (baseSpeed < 0.95) setBaseSpeed(1.05);
     else if (baseSpeed <= 1.2) setBaseSpeed(1.3);
@@ -80,9 +93,17 @@ export default function BijalanCameraDetector() {
   const handleCalibrate30 = () => {
     const ok = calibrateAtDistance(30);
     if (ok) {
-      speakAnnouncement("Kalibrasi jarak 30 sentimeter berhasil disimpan.");
+      speakAnnouncement(
+        isEn
+          ? "30 centimeter distance calibration saved."
+          : "Kalibrasi jarak 30 sentimeter berhasil disimpan."
+      );
     } else {
-      speakAnnouncement("Arahkan kamera ke benda sekitar 30 sentimeter lalu ketuk lagi.");
+      speakAnnouncement(
+        isEn
+          ? "Point camera at an object about 30 centimeters away, then tap again."
+          : "Arahkan kamera ke benda sekitar 30 sentimeter lalu ketuk lagi."
+      );
     }
   };
 
@@ -90,8 +111,13 @@ export default function BijalanCameraDetector() {
   const level: 0 | 1 | 2 = res?.hazardLevel ?? 0;
   const accent = level === 2 ? "#E11D48" : level === 1 ? "#D97706" : "#059669";
 
-  const title = res?.headline ?? "Memindai Jalur Depan...";
-  const spokenSubtitle = res?.subtitle ?? "Arahkan kamera ke depan, panduan suara akan aktif otomatis.";
+  const title =
+    res?.headline ?? (isEn ? "Scanning Path Ahead..." : "Memindai Jalur Depan...");
+  const spokenSubtitle =
+    res?.subtitle ??
+    (isEn
+      ? "Point the camera forward, voice guidance will start automatically."
+      : "Arahkan kamera ke depan, panduan suara akan aktif otomatis.");
 
   const ActionIcon =
     res?.recommendedAction === "berhenti"
@@ -103,14 +129,17 @@ export default function BijalanCameraDetector() {
       : ArrowUp;
 
   return (
-    <div className="relative w-full h-[64vh] min-h-[430px] bg-slate-950 rounded-3xl overflow-hidden shadow-2xl ring-4 ring-[#00B894]/25 flex flex-col justify-center items-center">
+    <div
+      translate="no"
+      className="notranslate relative w-full h-[64vh] min-h-[430px] bg-slate-950 rounded-3xl overflow-hidden shadow-2xl ring-4 ring-[#00B894]/25 flex flex-col justify-center items-center"
+    >
       {/* Video Stream Kamera Utama */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted
-        aria-label="Kamera pemandu jalan BiJALAN aktif"
+        aria-label={isEn ? "BiJALAN walking guide camera active" : "Kamera pemandu jalan BiJALAN aktif"}
         className="absolute w-full h-full object-cover"
       />
 
@@ -123,11 +152,15 @@ export default function BijalanCameraDetector() {
           <button
             type="button"
             onClick={handleCalibrate30}
-            aria-label="Kalibrasi jarak 30 sentimeter. Arahkan ke benda sejauh 30 sentimeter lalu ketuk."
+            aria-label={
+              isEn
+                ? "30 centimeter distance calibration. Point at an object 30 centimeters away and tap."
+                : "Kalibrasi jarak 30 sentimeter. Arahkan ke benda sejauh 30 sentimeter lalu ketuk."
+            }
             className="min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
           >
             <Ruler className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Kalibrasi 30cm</span>
+            <span>{isEn ? "Calibrate 30cm" : "Kalibrasi 30cm"}</span>
           </button>
         </div>
       )}
@@ -137,18 +170,38 @@ export default function BijalanCameraDetector() {
         <button
           type="button"
           onClick={cycleSpeed}
-          aria-label={`Kecepatan suara saat ini ${speedLabel}. Ketuk untuk mengubah.`}
+          aria-label={
+            isEn
+              ? `Current voice speed ${speedLabel}. Tap to change.`
+              : `Kecepatan suara saat ini ${speedLabel}. Ketuk untuk mengubah.`
+          }
           className="min-h-[44px] px-3.5 rounded-2xl bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
         >
-          Suara: {speedLabel}
+          {isEn ? `Voice: ${speedLabel}` : `Suara: ${speedLabel}`}
         </button>
 
         <button
           type="button"
           onClick={toggleMute}
           aria-pressed={isMuted}
-          aria-label={isMuted ? "Aktifkan panduan suara" : "Bisukan panduan suara"}
-          title={isMuted ? "Aktifkan suara" : "Bisukan suara"}
+          aria-label={
+            isMuted
+              ? isEn
+                ? "Unmute voice guidance"
+                : "Aktifkan panduan suara"
+              : isEn
+              ? "Mute voice guidance"
+              : "Bisukan panduan suara"
+          }
+          title={
+            isMuted
+              ? isEn
+                ? "Unmute voice"
+                : "Aktifkan suara"
+              : isEn
+              ? "Mute voice"
+              : "Bisukan suara"
+          }
           className={`w-11 h-11 rounded-2xl flex items-center justify-center border backdrop-blur-md shadow-lg active:scale-95 transition ${
             isMuted
               ? "bg-rose-600/95 text-white border-rose-300"
@@ -172,10 +225,12 @@ export default function BijalanCameraDetector() {
         >
           <div className="w-12 h-12 border-4 border-[#00B894]/30 border-t-[#00B894] rounded-full animate-spin mb-4" />
           <p className="text-white font-bold tracking-wide text-base">
-            Menyiapkan Pemandu Jalan AI...
+            {isEn ? "Preparing AI Walking Guide..." : "Menyiapkan Pemandu Jalan AI..."}
           </p>
           <p className="text-slate-300 text-xs mt-1.5 max-w-xs">
-            Mohon tunggu sebentar, kamera dan panduan suara sedang diaktifkan.
+            {isEn
+              ? "Please wait a moment, camera and voice guidance are starting."
+              : "Mohon tunggu sebentar, kamera dan panduan suara sedang diaktifkan."}
           </p>
         </div>
       )}
@@ -186,7 +241,7 @@ export default function BijalanCameraDetector() {
           role="alert"
           className="absolute top-20 left-4 right-4 z-30 bg-rose-700 text-white text-sm font-bold p-3.5 rounded-2xl shadow-xl"
         >
-          {cameraError ?? `Gagal memuat AI: ${loadError}`}
+          {cameraError ?? (isEn ? `Failed to load AI: ${loadError}` : `Gagal memuat AI: ${loadError}`)}
         </div>
       )}
 
