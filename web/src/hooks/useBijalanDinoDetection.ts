@@ -33,6 +33,7 @@ async function createVerifiedSession(
     try {
       const s = await ort.InferenceSession.create(modelPath, {
         executionProviders: ["webgpu"],
+        logSeverityLevel: 3,
       });
       const warmOut = await s.run(feeds);
       for (const k of Object.keys(warmOut)) warmOut[k]?.dispose?.();
@@ -47,6 +48,7 @@ async function createVerifiedSession(
   const feeds = buildDummyFeed();
   const s = await ort.InferenceSession.create(modelPath, {
     executionProviders: ["wasm"],
+    logSeverityLevel: 3,
   });
   const warmOut = await s.run(feeds);
   for (const k of Object.keys(warmOut)) warmOut[k]?.dispose?.();
@@ -152,6 +154,7 @@ export function useBijalanDinoDetection(
       try {
         setIsModelLoading(true);
         setLoadError(null);
+        ort.env.logLevel = "error";
         ort.env.wasm.wasmPaths = "/wasm/";
         if (typeof navigator !== "undefined") {
           const canThread = typeof crossOriginIsolated !== "undefined" && crossOriginIsolated;

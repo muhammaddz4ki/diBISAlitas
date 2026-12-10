@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
+  Bluetooth,
+  BluetoothConnected,
   Compass,
   ArrowLeft,
   ArrowRight,
@@ -15,6 +17,7 @@ import {
 import { useBijalanCamera } from "../hooks/useBijalanCamera";
 import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
+import { useBluetoothDistanceSensor, type BleHapticLevel } from "../hooks/useBluetoothDistanceSensor";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
 import { useLanguage } from "@/lib/LanguageContext";
 
@@ -41,9 +44,19 @@ export default function BijalanCameraDetector() {
     isMuted,
     toggleMute,
   } = useBijalanTTS(language);
+  const {
+    distanceCm,
+    isConnected: isBleConnected,
+    isConnecting: isBleConnecting,
+    errorMessage: bleError,
+    connect: connectBle,
+    disconnect: disconnectBle,
+    sendHapticLevel,
+  } = useBluetoothDistanceSensor();
   const isClientReady = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
+  const wasBleConnectedRef = useRef(false);
 
   useEffect(() => {
     startCamera();
@@ -67,11 +80,61 @@ export default function BijalanCameraDetector() {
     };
   }, [isModelLoading, detectDinoFrame, videoRef]);
 
+  const res = dinoResult;
+  const tofLevel: BleHapticLevel =
+    isBleConnected && distanceCm !== null && distanceCm > 0
+      ? distanceCm < 25
+        ? 2
+        : distanceCm < 50
+        ? 1
+        : 0
+      : 0;
+  const dinoLevel: BleHapticLevel = res?.hazardLevel ?? 0;
+  const level: BleHapticLevel = tofLevel > dinoLevel ? tofLevel : dinoLevel;
+  const tofOverrideActive = tofLevel > 0 && dinoLevel === 0;
+
   useEffect(() => {
-    if (dinoResult) {
-      speakDinoGuidance(dinoResult);
+    if (wasBleConnectedRef.current !== isBleConnected) {
+      wasBleConnectedRef.current = isBleConnected;
+      speakAnnouncement(
+        isBleConnected
+          ? isEn
+            ? "BiJALAN ToF sensor connected."
+            : "Sensor ToF BiJALAN terhubung."
+          : isEn
+          ? "BiJALAN ToF sensor disconnected."
+          : "Sensor ToF BiJALAN terputus."
+      );
     }
-  }, [dinoResult, speakDinoGuidance]);
+  }, [isBleConnected, isEn, speakAnnouncement]);
+
+  useEffect(() => {
+    if (isBleConnected) {
+      sendHapticLevel(level);
+    }
+  }, [isBleConnected, level, sendHapticLevel]);
+
+  useEffect(() => {
+    if (!dinoResult) return;
+
+    if (tofOverrideActive && distanceCm !== null) {
+      const overrideText = isEn
+        ? `Warning! Obstacle ${distanceCm} centimeters ahead.`
+        : `Awas! Halangan ${distanceCm} sentimeter di depan.`;
+      speakDinoGuidance(
+        {
+          ...dinoResult,
+          hazardLevel: tofLevel,
+          recommendedAction: tofLevel === 2 ? "berhenti" : dinoResult.recommendedAction,
+          speechText: overrideText,
+        },
+        distanceCm
+      );
+      return;
+    }
+
+    speakDinoGuidance(dinoResult, distanceCm);
+  }, [dinoResult, distanceCm, tofLevel, tofOverrideActive, isEn, speakDinoGuidance]);
 
   const speedLabel = isEn
     ? baseSpeed < 0.95
@@ -107,20 +170,30 @@ export default function BijalanCameraDetector() {
     }
   };
 
-  const res = dinoResult;
-  const level: 0 | 1 | 2 = res?.hazardLevel ?? 0;
   const accent = level === 2 ? "#E11D48" : level === 1 ? "#D97706" : "#059669";
 
-  const title =
-    res?.headline ?? (isEn ? "Scanning Path Ahead..." : "Memindai Jalur Depan...");
-  const spokenSubtitle =
-    res?.subtitle ??
-    (isEn
-      ? "Point the camera forward, voice guidance will start automatically."
-      : "Arahkan kamera ke depan, panduan suara akan aktif otomatis.");
+  const title = tofOverrideActive
+    ? tofLevel === 2
+      ? isEn
+        ? `Stop! Obstacle ${distanceCm} cm`
+        : `Berhenti! Halangan ${distanceCm} cm`
+      : isEn
+      ? `Caution! Object ${distanceCm} cm`
+      : `Waspada! Benda ${distanceCm} cm`
+    : res?.headline ?? (isEn ? "Scanning Path Ahead..." : "Memindai Jalur Depan...");
+  const spokenSubtitle = tofOverrideActive
+    ? isEn
+      ? "Laser ToF sensor detected a close obstacle ahead."
+      : "Sensor laser ToF mendeteksi halangan dekat di depan."
+    : res?.subtitle ??
+      (isEn
+        ? "Point the camera forward, voice guidance will start automatically."
+        : "Arahkan kamera ke depan, panduan suara akan aktif otomatis.");
 
   const ActionIcon =
-    res?.recommendedAction === "berhenti"
+    tofOverrideActive && tofLevel === 2
+      ? OctagonAlert
+      : res?.recommendedAction === "berhenti"
       ? OctagonAlert
       : res?.recommendedAction === "geser_kiri"
       ? ArrowLeft
@@ -146,22 +219,66 @@ export default function BijalanCameraDetector() {
       {/* Canvas Tersembunyi untuk Inferensi Unified DINOv2 */}
       <canvas ref={dinoWorkCanvasRef} width={DINO_INPUT_SIZE} height={DINO_INPUT_SIZE} className="hidden" />
 
-      {/* Kontrol Kalibrasi Cepat (disembunyikan otomatis setelah kalibrasi selesai) */}
-      {isClientReady && !isCalibrated && (
-        <div className="absolute top-3 left-3 z-20">
+      {/* Kontrol Kiri Atas: Sensor ToF BLE & Kalibrasi 30cm */}
+      {isClientReady && (
+        <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[52%]">
           <button
             type="button"
-            onClick={handleCalibrate30}
+            onClick={isBleConnected ? disconnectBle : connectBle}
+            disabled={isBleConnecting}
+            aria-pressed={isBleConnected}
             aria-label={
-              isEn
-                ? "30 centimeter distance calibration. Point at an object 30 centimeters away and tap."
-                : "Kalibrasi jarak 30 sentimeter. Arahkan ke benda sejauh 30 sentimeter lalu ketuk."
+              isBleConnected
+                ? isEn
+                  ? "Disconnect BiJALAN ToF and vibration sensor"
+                  : "Putuskan sensor ToF dan getar BiJALAN"
+                : isEn
+                ? "Connect BiJALAN ToF and vibration sensor via Bluetooth"
+                : "Hubungkan sensor ToF dan getar BiJALAN lewat Bluetooth"
             }
-            className="min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
+            className={`min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 border backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition ${
+              isBleConnected
+                ? "bg-teal-600/95 hover:bg-teal-700 text-white border-teal-300"
+                : "bg-slate-900/85 hover:bg-slate-900 text-white border-white/25"
+            } disabled:opacity-60`}
           >
-            <Ruler className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{isEn ? "Calibrate 30cm" : "Kalibrasi 30cm"}</span>
+            {isBleConnected ? (
+              <BluetoothConnected className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <Bluetooth className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {isBleConnecting
+                ? isEn
+                  ? "Pairing..."
+                  : "Menyambung..."
+                : isBleConnected
+                ? distanceCm !== null
+                  ? `ToF ${distanceCm} cm`
+                  : isEn
+                  ? "ToF Ready"
+                  : "ToF Aktif"
+                : isEn
+                ? "Connect ToF"
+                : "Sensor ToF"}
+            </span>
           </button>
+
+          {!isCalibrated && (
+            <button
+              type="button"
+              onClick={handleCalibrate30}
+              aria-label={
+                isEn
+                  ? "30 centimeter distance calibration. Point at an object 30 centimeters away and tap."
+                  : "Kalibrasi jarak 30 sentimeter. Arahkan ke benda sejauh 30 sentimeter lalu ketuk."
+              }
+              className="min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
+            >
+              <Ruler className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{isEn ? "Calibrate 30cm" : "Kalibrasi 30cm"}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -236,12 +353,14 @@ export default function BijalanCameraDetector() {
       )}
 
       {/* Pesan Error */}
-      {(cameraError || loadError) && (
+      {(cameraError || loadError || bleError) && (
         <div
           role="alert"
           className="absolute top-20 left-4 right-4 z-30 bg-rose-700 text-white text-sm font-bold p-3.5 rounded-2xl shadow-xl"
         >
-          {cameraError ?? (isEn ? `Failed to load AI: ${loadError}` : `Gagal memuat AI: ${loadError}`)}
+          {cameraError ??
+            bleError ??
+            (isEn ? `Failed to load AI: ${loadError}` : `Gagal memuat AI: ${loadError}`)}
         </div>
       )}
 
