@@ -351,7 +351,9 @@ export default function DashboardPage() {
           className="mt-8 mb-2"
         >
           <div className="flex items-center justify-between px-1 mb-3">
-            <h2 className="text-[17px] font-bold text-slate-800 tracking-tight text-3d">Materi BiPINTAR</h2>
+            <h2 className="text-[17px] font-bold text-slate-800 tracking-tight text-3d">
+              Materi <span className="notranslate" translate="no">BiPINTAR</span>
+            </h2>
             <div className="flex gap-2 items-center">
               <button 
                 onClick={() => scrollCarousel('left')} 
@@ -501,7 +503,10 @@ function FeatureCard({ href, title, desc, icon, bg, buttonColor }: { href: strin
           </div>
 
           <div className="flex-1 min-w-0">
-            <h3 className="font-bold text-slate-800 text-[16px] mb-0.5 tracking-tight group-active:text-slate-600 transition-colors truncate">
+            <h3
+              translate="no"
+              className="notranslate font-bold text-slate-800 text-[16px] mb-0.5 tracking-tight group-active:text-slate-600 transition-colors truncate"
+            >
               {title}
             </h3>
             <div className="flex items-center gap-2 opacity-80">

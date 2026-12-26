@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Mic, Volume2, XCircle, MicOff, Type } from "lucide-react";
-import { useAccessibility } from "@/lib/AccessibilityContext";
+import { Mic, Volume2, Trash2, MicOff, Type, Send } from "lucide-react";
+import { useLanguage } from "@/lib/LanguageContext";
 
 const QUICK_PHRASES = [
   "Tolong",
@@ -17,283 +17,399 @@ const QUICK_PHRASES = [
   "Panggil bantuan",
 ];
 
-export default function BiSapaPage() {
-  const colorfulMode = false;
-  const themeGrad = "from-sky-500 to-sky-700";
-  const themeTextHover = "hover:text-sky-600";
-  
-  const [topText, setTopText] = useState("");
-  const [bottomText, setBottomText] = useState("");
-  const [isListening, setIsListening] = useState(false);
-  const [showCustomKeyboard, setShowCustomKeyboard] = useState(false);
-  const [isUpper, setIsUpper] = useState(false);
+interface ChatMessage {
+  id: string;
+  text: string;
+  source: "voice" | "typed";
+  time: string;
+}
 
-  const recognitionRef = useRef<any>(null);
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function formatNowTime(): string {
+  const d = new Date();
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export default function BiSapaPage() {
+  const { language } = useLanguage();
+  const isEn = language === "en";
+  const themeGrad = "from-sky-500 to-sky-600";
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [interimVoice, setInterimVoice] = useState("");
+  const [draftText, setDraftText] = useState("");
+  const [isListening, setIsListening] = useState(false);
+
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const interimRef = useRef("");
+  const historyEndRef = useRef<HTMLDivElement>(null);
+
+  const appendMessage = (text: string, source: "voice" | "typed") => {
+    const clean = text.trim();
+    if (!clean) return;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        text: clean,
+        source,
+        time: formatNowTime(),
+      },
+    ]);
+  };
 
   useEffect(() => {
-    if (typeof window !== "undefined" && ("webkitSpeechRecognition" in window || "SpeechRecognition" in window)) {
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.continuous = false;
-      recognitionRef.current.interimResults = true;
-      recognitionRef.current.lang = "id-ID";
+    historyEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, interimVoice]);
 
-      recognitionRef.current.onresult = (event: any) => {
-        let interimTranscript = "";
-        let finalTranscript = "";
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const win = window as unknown as {
+        SpeechRecognition?: new () => SpeechRecognitionLike;
+        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+      };
+      const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (SpeechRecognitionCtor) {
+        const rec = new SpeechRecognitionCtor();
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.lang = isEn ? "en-US" : "id-ID";
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript;
-          } else {
-            interimTranscript += event.results[i][0].transcript;
+        rec.onresult = (event) => {
+          let interimTranscript = "";
+          let finalTranscript = "";
+
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+              finalTranscript += event.results[i][0].transcript;
+            } else {
+              interimTranscript += event.results[i][0].transcript;
+            }
           }
-        }
-        
-        // Put recognized text in the top input box (for example, the person speaking to the deaf person)
-        if (finalTranscript) {
-          setTopText(finalTranscript);
-        } else {
-          setTopText(interimTranscript);
-        }
-      };
 
-      recognitionRef.current.onerror = (event: any) => {
-        console.error("Speech recognition error", event.error);
-        setIsListening(false);
-      };
+          if (finalTranscript.trim()) {
+            interimRef.current = "";
+            setInterimVoice("");
+            appendMessage(finalTranscript, "voice");
+          } else {
+            interimRef.current = interimTranscript;
+            setInterimVoice(interimTranscript);
+          }
+        };
 
-      recognitionRef.current.onend = () => {
-        setIsListening(false);
-      };
+        rec.onerror = (event) => {
+          console.error("Speech recognition error", event.error);
+          setIsListening(false);
+        };
+
+        rec.onend = () => {
+          setIsListening(false);
+          if (interimRef.current.trim()) {
+            appendMessage(interimRef.current, "voice");
+            interimRef.current = "";
+            setInterimVoice("");
+          }
+        };
+
+        recognitionRef.current = rec;
+      }
     }
 
     const handleStartMic = () => {
       if (recognitionRef.current) {
-        setTopText("");
+        interimRef.current = "";
+        setInterimVoice("");
         try {
           recognitionRef.current.start();
           setIsListening(true);
-        } catch (e) {
-          // ignore if already started
+        } catch {
+          // Abaikan jika mic sudah aktif
         }
       }
     };
-    
-    window.addEventListener('bisapa:start_mic', handleStartMic);
+
+    window.addEventListener("bisapa:start_mic", handleStartMic);
     return () => {
-      window.removeEventListener('bisapa:start_mic', handleStartMic);
+      window.removeEventListener("bisapa:start_mic", handleStartMic);
+      recognitionRef.current?.stop();
     };
-  }, []);
+  }, [isEn]);
 
   const toggleListen = () => {
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
     } else {
-      setTopText("");
-      recognitionRef.current?.start();
-      setIsListening(true);
+      interimRef.current = "";
+      setInterimVoice("");
+      try {
+        recognitionRef.current?.start();
+        setIsListening(true);
+      } catch {
+        setIsListening(false);
+      }
     }
   };
 
   const speakText = (text: string) => {
     if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    
-    window.speechSynthesis.cancel(); // Cancel any ongoing speech
+
+    window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "id-ID";
+    utterance.lang = isEn ? "en-US" : "id-ID";
     window.speechSynthesis.speak(utterance);
   };
 
-  const handleCustomKey = (key: string) => {
-    if (key === '⌫') {
-      setTopText(prev => prev.slice(0, -1));
-    } else if (key === 'Spasi') {
-      setTopText(prev => prev + ' ');
-    } else if (key === 'Selesai') {
-      setShowCustomKeyboard(false);
-      speakText(topText);
-    } else if (key === '⇧') {
-      setIsUpper(!isUpper);
-    } else if (key === '123') {
-      // Untuk sederhananya, kita abaikan switch ke angka atau bisa implementasi nanti
-    } else {
-      setTopText(prev => prev + (isUpper ? key.toUpperCase() : key.toLowerCase()));
-      if (isUpper) setIsUpper(false); // auto lowercase after 1 char like mobile
-    }
+  const handleSendTyped = () => {
+    const clean = draftText.trim();
+    if (!clean) return;
+    appendMessage(clean, "typed");
+    speakText(clean);
+    setDraftText("");
   };
 
-  const QWERTY = [
-    ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-    ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
-    ['⇧', 'z', 'x', 'c', 'v', 'b', 'n', 'm', '⌫'],
-    ['123', 'Spasi', 'Selesai']
-  ];
+  const handleQuickPhrase = (phrase: string) => {
+    appendMessage(phrase, "typed");
+    speakText(phrase);
+  };
+
+  const clearHistory = () => {
+    setMessages([]);
+    interimRef.current = "";
+    setInterimVoice("");
+    setDraftText("");
+  };
 
   return (
-    <div 
-      className={`flex flex-col flex-1 w-full h-full bg-[#f4f6fc] font-sans ${colorfulMode ? "selection:bg-sky-500/20" : "selection:bg-[#2a9d8f]/20"}`}
-      onClick={() => {
-        if (showCustomKeyboard) setShowCustomKeyboard(false);
-      }}
-    >
-      
-      {/* ── TOP SECTION (Rotated 180) ── */}
-      <div className={`relative flex-[0.45] flex flex-col bg-gradient-to-br ${themeGrad} rotate-180 rounded-b-[2.5rem] shadow-3d z-20 border-b-2 border-white/40 overflow-hidden`}>
-        
-        {showCustomKeyboard ? (
-          <div className="absolute inset-0 z-50 flex flex-col">
-            {/* Backdrop for closing when clicking outside the keyboard area */}
-            <div className="flex-1 bg-black/40 backdrop-blur-[2px]">
-              {/* Text display area floating above keyboard */}
-              <div className="w-full h-full flex flex-col p-4 pb-2 justify-end">
-                <div 
-                  className="w-full bg-white rounded-2xl p-4 shadow-lg text-slate-800 text-[20px] font-medium break-words leading-snug min-h-[60px] flex items-center justify-center"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {topText}<span className="animate-pulse font-light ml-0.5 text-slate-400">|</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Keyboard Area (iOS Style) */}
-            <div className="bg-[#d1d5db] w-full p-2 pb-4 sm:pb-6 flex flex-col gap-2.5 shadow-[0_-4px_10px_rgba(0,0,0,0.1)] rounded-t-xl" onClick={(e) => e.stopPropagation()}>
-              {QWERTY.map((row, i) => (
-                <div key={i} className={`flex justify-center gap-1.5 px-0.5 ${i === 1 ? 'px-4' : ''}`}>
-                  {row.map(k => {
-                    const isControl = ['⇧', '⌫', '123', 'Selesai'].includes(k);
-                    let btnClass = "h-11 rounded-[6px] font-medium flex items-center justify-center shadow-[0_1.2px_0_rgba(0,0,0,0.3)] text-[19px] active:translate-y-[1px] active:shadow-none transition-all";
-                    
-                    if (isControl) {
-                      btnClass += " bg-[#AEB3BC] text-slate-800";
-                    } else if (k === 'Spasi') {
-                      btnClass += " bg-white text-slate-800";
-                    } else {
-                      btnClass += " bg-white text-black";
-                    }
-
-                    if (k === 'Spasi') btnClass += " flex-[4]";
-                    else if (k === 'Selesai') btnClass += " flex-[1.5] bg-[#007AFF] text-white font-bold text-[15px]";
-                    else if (k === '⇧' || k === '⌫' || k === '123') btnClass += " flex-[1.5] text-[15px]";
-                    else btnClass += " flex-1 max-w-[40px]";
-
-                    const displayKey = isUpper && !isControl ? k.toUpperCase() : k;
-
-                    return (
-                      <button
-                        key={k}
-                        onClick={() => handleCustomKey(k)}
-                        className={btnClass}
-                      >
-                        {displayKey}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+    <div className="flex flex-col flex-1 w-full h-full bg-white font-sans selection:bg-sky-500/20 overflow-hidden">
+      {/* ── TOP SECTION (Biru: Khusus Voice / Suara Saja, Tidak Bisa Mengetik) ── */}
+      <div
+        className={`relative shrink-0 bg-gradient-to-br ${themeGrad} rotate-180 rounded-b-[2.25rem] shadow-md z-20 overflow-hidden`}
+      >
+        <div className="w-full max-w-md mx-auto px-6 py-4 flex flex-col items-center justify-center gap-2.5">
+          <div className="text-white/95 font-black tracking-wide text-[11px] uppercase flex items-center justify-center gap-1.5 drop-shadow-sm">
+            <Mic className="w-3.5 h-3.5" strokeWidth={2.5} />
+            <span>{isEn ? "Voice Area (Speaker)" : "Area Suara (Lawan Bicara)"}</span>
           </div>
-        ) : (
-          <div className="w-full h-full flex flex-col justify-between max-w-md mx-auto p-6 pt-10 pb-12">
-            <div className="text-white/90 font-black tracking-wide text-[12px] uppercase flex items-center justify-center gap-2 drop-shadow-md">
-              <Mic className="w-4 h-4" strokeWidth={2.5} /> Area Suara (Tunanetra)
-            </div>
-            
-            <textarea
-              value={topText}
-              readOnly
-              onClick={(e) => { 
-                e.stopPropagation();
-                if (!isListening) setShowCustomKeyboard(true); 
-              }}
-              placeholder="Ketuk di sini untuk mengetik..."
-              className="w-full flex-1 my-5 bg-white/10 border-none rounded-[28px] p-6 text-white placeholder-white/60 focus:bg-white/20 focus:outline-none focus:ring-0 resize-none text-[24px] font-bold leading-relaxed text-center shadow-[inset_2px_2px_10px_rgba(0,0,0,0.1)] transition-all cursor-pointer"
-            />
 
-            <div className="flex justify-center items-center gap-5">
-              <button
-                onClick={() => speakText(topText)}
-                className="w-14 h-14 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center bubble-3d border-none transition-all backdrop-blur-md active:scale-95"
-              >
-                <Volume2 className="w-6 h-6 text-white drop-shadow-md" strokeWidth={2.5} />
-              </button>
-              
-              <div className="relative">
-                {isListening && (
-                  <span className="absolute inset-0 rounded-full bg-rose-400 animate-ping opacity-75"></span>
-                )}
-                <button
-                  onClick={toggleListen}
-                  className={`relative w-[72px] h-[72px] rounded-full flex items-center justify-center bubble-3d border-none transition-all active:scale-95 backdrop-blur-md
-                    ${isListening ? "bg-gradient-to-b from-rose-500 to-rose-600 shadow-[0_0_30px_rgba(244,63,94,0.6)]" : "bg-white/20 hover:bg-white/30"}`}
-                >
-                  {isListening ? (
-                    <MicOff className="w-9 h-9 text-white drop-shadow-md" strokeWidth={2.5} />
-                  ) : (
-                    <Mic className="w-9 h-9 text-white drop-shadow-md" strokeWidth={2.5} />
-                  )}
-                </button>
-              </div>
-
-              <button
-                onClick={() => setTopText("")}
-                className="w-14 h-14 bg-white/10 hover:bg-white/20 rounded-full flex items-center justify-center bubble-3d border-none transition-all backdrop-blur-md active:scale-95"
-              >
-                <XCircle className="w-6 h-6 text-white drop-shadow-md" strokeWidth={2.5} />
-              </button>
-            </div>
+          <div className="relative flex items-center justify-center">
+            {isListening && (
+              <span className="absolute inset-0 rounded-full bg-rose-400 animate-ping opacity-75" />
+            )}
+            <button
+              type="button"
+              onClick={toggleListen}
+              aria-pressed={isListening}
+              aria-label={
+                isListening
+                  ? isEn
+                    ? "Stop listening"
+                    : "Hentikan rekam suara"
+                  : isEn
+                  ? "Tap to speak"
+                  : "Ketuk untuk bicara"
+              }
+              className={`relative w-[68px] h-[68px] rounded-full flex items-center justify-center border border-white/35 transition-all active:scale-95 backdrop-blur-md shadow-lg ${
+                isListening
+                  ? "bg-gradient-to-b from-rose-500 to-rose-600 shadow-[0_0_26px_rgba(244,63,94,0.65)]"
+                  : "bg-white/20 hover:bg-white/30"
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="w-7 h-7 text-white drop-shadow-md" strokeWidth={2.5} />
+              ) : (
+                <Mic className="w-7 h-7 text-white drop-shadow-md" strokeWidth={2.5} />
+              )}
+            </button>
           </div>
-        )}
+
+          <p className="text-white/95 text-[11px] font-bold tracking-wide text-center px-3.5 py-1 rounded-full bg-white/15 backdrop-blur-sm">
+            {isListening
+              ? isEn
+                ? "Listening... text appears below"
+                : "Mendengarkan... teks muncul di bawah"
+              : isEn
+              ? "Voice only · Tap mic to speak"
+              : "Khusus suara · Ketuk mikrofon untuk bicara"}
+          </p>
+        </div>
       </div>
 
-      {/* ── BOTTOM SECTION (Normal) ── */}
-      <div className="flex-[0.55] flex flex-col p-6 bg-[#f4f6fc] rounded-t-[2.5rem] z-10 -mt-8 pt-5">
-        <div className="w-full h-full flex flex-col justify-between max-w-md mx-auto">
-          <div className="text-slate-800 font-black tracking-wide text-[12px] uppercase flex items-center justify-center gap-2 text-3d drop-shadow-sm">
-            <Type className="w-4 h-4" strokeWidth={2.5} /> Area Ketik (Tunarungu)
+      {/* ── BOTTOM SECTION (Full Putih: Riwayat Teks + Teks Cepat di Bawah Card + Input Ketik) ── */}
+      <div className="flex-1 min-h-0 flex flex-col px-4 pt-3 pb-7 bg-white z-10">
+        <div className="w-full h-full flex flex-col max-w-md mx-auto gap-2.5 min-h-0">
+          {/* Header Riwayat */}
+          <div className="flex items-center justify-between gap-2 shrink-0 px-1">
+            <div className="text-slate-800 font-black tracking-wide text-[12px] uppercase flex items-center gap-1.5">
+              <Type className="w-4 h-4 text-sky-600" strokeWidth={2.5} />
+              <span>{isEn ? "Conversation & Typing" : "Riwayat Percakapan & Ketik"}</span>
+            </div>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={clearHistory}
+                aria-label={isEn ? "Clear history" : "Hapus riwayat"}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold border border-sky-200 transition active:scale-95"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>{isEn ? "Clear" : "Hapus"}</span>
+              </button>
+            )}
           </div>
 
-          {/* Frasa cepat - Better spacing and touch targets */}
-          <div className="flex gap-4 overflow-x-auto mt-6 pb-4 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] px-2 -mx-2">
+          {/* Card Riwayat Tulisan (Scrollable ke atas/bawah) */}
+          <div className="flex-1 min-h-0 rounded-[24px] bg-white border border-slate-200 shadow-[inset_0_2px_8px_rgba(15,23,42,0.04)] p-3.5 overflow-y-auto space-y-2.5">
+            {messages.length === 0 && !interimVoice ? (
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400">
+                <p className="text-sm font-bold text-slate-500">
+                  {isEn
+                    ? "No messages yet"
+                    : "Belum ada percakapan"}
+                </p>
+                <p className="text-xs mt-1 leading-relaxed">
+                  {isEn
+                    ? "Tap the blue mic above to speak, or type / tap a quick phrase below."
+                    : "Bicara lewat mic biru di atas, atau ketik / pilih teks cepat di bawah."}
+                </p>
+              </div>
+            ) : (
+              <>
+                {messages.map((msg) => {
+                  const isVoice = msg.source === "voice";
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${isVoice ? "items-start" : "items-end"}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => speakText(msg.text)}
+                        title={isEn ? "Tap to speak again" : "Ketuk untuk putar suara"}
+                        className={`max-w-[85%] text-left rounded-2xl px-3.5 py-2.5 shadow-sm transition active:scale-[0.98] ${
+                          isVoice
+                            ? "bg-sky-50 text-slate-800 border border-sky-200 rounded-tl-sm"
+                            : "bg-sky-600 text-white rounded-tr-sm"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span
+                            className={`text-[10px] font-extrabold uppercase tracking-wide ${
+                              isVoice ? "text-sky-600" : "text-sky-100"
+                            }`}
+                          >
+                            {isVoice
+                              ? isEn
+                                ? "Voice"
+                                : "Suara"
+                              : isEn
+                              ? "Typed"
+                              : "Ketik"}
+                          </span>
+                          <span
+                            className={`text-[10px] ${
+                              isVoice ? "text-slate-400" : "text-sky-200"
+                            }`}
+                          >
+                            · {msg.time}
+                          </span>
+                          <Volume2
+                            className={`w-3 h-3 ml-auto ${
+                              isVoice ? "text-sky-500" : "text-sky-100"
+                            }`}
+                          />
+                        </div>
+                        <p className="text-[16px] font-bold leading-snug break-words">
+                          {msg.text}
+                        </p>
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {interimVoice && (
+                  <div className="flex flex-col items-start">
+                    <div className="max-w-[85%] rounded-2xl rounded-tl-sm px-3.5 py-2.5 bg-sky-50/70 border border-dashed border-sky-300 text-slate-600">
+                      <span className="text-[10px] font-extrabold uppercase text-sky-600 block mb-0.5">
+                        {isEn ? "Listening..." : "Mendengarkan..."}
+                      </span>
+                      <p className="text-[15px] font-semibold italic leading-snug">
+                        {interimVoice}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div ref={historyEndRef} />
+              </>
+            )}
+          </div>
+
+          {/* Teks Cepat Dipindah ke Bawah Card Riwayat (Button Biru) */}
+          <div className="flex gap-2 overflow-x-auto py-0.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] shrink-0">
             {QUICK_PHRASES.map((p) => (
               <button
                 key={p}
-                onClick={() => {
-                  setBottomText(p);
-                  speakText(p);
-                }}
-                className={`shrink-0 px-5 py-3.5 rounded-[16px] bg-[#f4f6fc] text-slate-700 ${themeTextHover} text-[14px] font-bold transition-all duration-300 ease-out shadow-[4px_4px_10px_rgba(15,23,42,0.08),_-4px_-4px_10px_rgba(255,255,255,1)] active:shadow-[inset_4px_4px_10px_rgba(0,0,0,0.05),_inset_-4px_-4px_10px_rgba(255,255,255,1)] active:scale-[0.97]`}
+                type="button"
+                onClick={() => handleQuickPhrase(p)}
+                className="shrink-0 px-3.5 py-2 rounded-full bg-sky-500 hover:bg-sky-600 text-white text-[12px] font-bold shadow-sm active:scale-95 transition"
               >
                 {p}
               </button>
             ))}
           </div>
 
-          <textarea
-            value={bottomText}
-            onChange={(e) => setBottomText(e.target.value)}
-            placeholder="Ketik pesan Anda di sini..."
-            className="w-full flex-1 my-4 bg-[#f4f6fc] border-none rounded-[28px] py-6 pl-6 pr-20 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-0 resize-none text-[24px] font-bold leading-relaxed text-center shadow-[inset_4px_4px_10px_rgba(0,0,0,0.06),_inset_-4px_-4px_12px_rgba(255,255,255,1)] transition-all"
-          />
-
-          <div className="flex justify-center items-center gap-5 mt-2 mb-8 sm:mb-4">
+          {/* Input Ketik + Tombol Biru Kirim/Bicara */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendTyped();
+            }}
+            className="flex items-center gap-2 shrink-0 pr-12 sm:pr-12"
+          >
+            <input
+              type="text"
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              placeholder={isEn ? "Type your message..." : "Ketik pesan Anda..."}
+              className="flex-1 min-h-[46px] px-4 rounded-2xl bg-white border border-slate-300 text-sm font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
             <button
-              onClick={() => speakText(bottomText)}
-              className={`w-[72px] h-[72px] bg-gradient-to-b ${themeGrad} rounded-full flex items-center justify-center bubble-3d border-none transition-all active:scale-95`}
+              type="submit"
+              disabled={!draftText.trim()}
+              aria-label={isEn ? "Send and speak message" : "Kirim dan bacakan pesan"}
+              className="h-[46px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:bg-sky-300 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition shrink-0"
             >
-              <Volume2 className="w-9 h-9 text-white drop-shadow-md" strokeWidth={2.5} />
+              <Volume2 className="w-4 h-4" />
+              <Send className="w-3.5 h-3.5" />
             </button>
-            <button
-              onClick={() => setBottomText("")}
-              className="w-14 h-14 bg-transparent hover:bg-slate-50 rounded-full flex items-center justify-center shadow-[inset_2px_2px_5px_rgba(0,0,0,0.05),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border-none transition-all active:scale-95"
-            >
-              <XCircle className="w-6 h-6 text-slate-400" strokeWidth={2.5} />
-            </button>
-          </div>
+          </form>
         </div>
       </div>
-
     </div>
   );
 }

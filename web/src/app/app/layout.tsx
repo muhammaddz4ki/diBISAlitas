@@ -11,14 +11,18 @@ import VoiceCommand from "@/components/VoiceCommand";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
-  // Hide bottom navigation on login, register, and onboarding (panduan) pages
+  // Hide bottom navigation on login, register, onboarding (panduan), and full-height BiJALAN pages
   const isAuthPage = pathname === "/app/login" || pathname === "/app/register" || pathname === "/app/panduan";
+  const hideBottomNav = isAuthPage || pathname === "/app/bijalan";
 
   return (
     <TalkbackProvider>
       <AccessibilityProvider>
       <div className="min-h-screen bg-[#F9FAFB] sm:py-8 flex items-center justify-center font-sans text-slate-800 selection:bg-[#00B894]/20">
-        <div className="w-full max-w-[450px] h-[100dvh] sm:h-[850px] bg-[#f4f6fc] sm:rounded-[2.5rem] sm:shadow-2xl overflow-hidden relative flex flex-col">
+        <div
+          id="app-phone-shell"
+          className="w-full max-w-[450px] h-[100dvh] sm:h-[min(850px,calc(100dvh-4rem))] bg-[#f4f6fc] sm:rounded-[2.5rem] sm:shadow-2xl overflow-hidden relative flex flex-col"
+        >
 
           {/* Skip to content — hanya tampil saat di-focus via keyboard */}
           <a
@@ -34,12 +38,25 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           {/* Wrapper for Z-Axis Push Back Animation */}
           <div id="app-wrapper" className="w-full h-full flex flex-col relative transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] origin-top bg-inherit">
             {/* Main Content Area */}
-            <main id="main-content" className={`flex-1 flex flex-col overflow-y-auto relative scroll-smooth [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] ${isAuthPage ? "bg-[#E8F4F1]" : `bg-[#f4f6fc] ${pathname === "/app/bisapa" ? "pb-4" : "pb-36"}`}`}>
+            <main
+              id="main-content"
+              className={`flex-1 flex flex-col relative scroll-smooth [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] ${
+                pathname === "/app/bijalan"
+                  ? "overflow-hidden pb-0 bg-[#f4f6fc]"
+                  : pathname === "/app/bisapa"
+                    ? "overflow-hidden pb-0 bg-white"
+                    : `overflow-y-auto ${
+                        isAuthPage
+                          ? "bg-[#E8F4F1]"
+                          : "bg-[#f4f6fc] pb-36"
+                      }`
+              }`}
+            >
               {children}
             </main>
 
           {/* Bottom Navigation Bar */}
-          {!isAuthPage && (() => {
+          {!hideBottomNav && (() => {
             // Tentukan active index untuk posisi bola melayang
             const getActiveIndex = () => {
               if (pathname.includes("/dashboard")) return 0;
