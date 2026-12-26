@@ -11,9 +11,9 @@ import VoiceCommand from "@/components/VoiceCommand";
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
-  // Hide bottom navigation on login, register, onboarding (panduan), and full-height BiJALAN pages
+  // Hide bottom navigation on login, register, onboarding (panduan), BiJALAN, and full-screen BiBACA pages
   const isAuthPage = pathname === "/app/login" || pathname === "/app/register" || pathname === "/app/panduan";
-  const hideBottomNav = isAuthPage || pathname === "/app/bijalan";
+  const hideBottomNav = isAuthPage || pathname === "/app/bijalan" || pathname === "/app/bibaca";
 
   return (
     <TalkbackProvider>
@@ -41,7 +41,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <main
               id="main-content"
               className={`flex-1 flex flex-col relative scroll-smooth [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none'] ${
-                pathname === "/app/bijalan"
+                pathname === "/app/bijalan" || pathname === "/app/bibaca"
                   ? "overflow-hidden pb-0 bg-[#f4f6fc]"
                   : pathname === "/app/bisapa"
                     ? "overflow-hidden pb-0 bg-white"
