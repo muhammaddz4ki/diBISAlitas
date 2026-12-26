@@ -23,15 +23,21 @@ function pickVoiceForLanguage(lang: DinoLanguage): SpeechSynthesisVoice | undefi
  * - Getar (Android) & nada/kecepatan bicara meningkat saat sangat dekat.
  * - Throttle adaptif: makin dekat, makin sering diperingatkan.
  */
-export function useBijalanTTS(language: DinoLanguage = "id") {
+export function useBijalanTTS(
+  language: DinoLanguage = "id",
+  overrides?: { baseSpeed?: number; isMuted?: boolean }
+) {
   const lastSpokenTimeRef = useRef<Record<string, number>>({});
   const lastUtteranceStartRef = useRef<number>(0);
 
-  const [baseSpeed, setBaseSpeed] = useState(1.05);
-  const [isMuted, setIsMuted] = useState(false);
+  const [internalSpeed, setBaseSpeed] = useState(1.05);
+  const [internalMuted, setInternalMuted] = useState(false);
+
+  const baseSpeed = overrides?.baseSpeed ?? internalSpeed;
+  const isMuted = overrides?.isMuted ?? internalMuted;
 
   const toggleMute = useCallback(() => {
-    setIsMuted((prev) => {
+    setInternalMuted((prev) => {
       const next = !prev;
       if (next && typeof window !== "undefined" && window.speechSynthesis) {
         window.speechSynthesis.cancel();

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Bluetooth,
@@ -11,39 +11,58 @@ import {
   ArrowUp,
   OctagonAlert,
   Ruler,
-  Volume2,
-  VolumeX,
+  UserCheck,
+  Users,
 } from "lucide-react";
 import { useBijalanCamera } from "../hooks/useBijalanCamera";
 import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
+import { useBijalanFaceRecognition } from "../hooks/useBijalanFaceRecognition";
 import { useBijalanTTS } from "../hooks/useBijalanTTS";
 import { useBluetoothDistanceSensor, type BleHapticLevel } from "../hooks/useBluetoothDistanceSensor";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
+import { applyRecognizedPersonToDinoResult } from "../utils/bijalanDinoInference";
 import { useLanguage } from "@/lib/LanguageContext";
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
 
-export default function BijalanCameraDetector() {
+interface BijalanCameraDetectorProps {
+  voiceSpeed?: number;
+  isVoiceMuted?: boolean;
+}
+
+export default function BijalanCameraDetector({
+  voiceSpeed,
+  isVoiceMuted,
+}: BijalanCameraDetectorProps = {}) {
   const { language } = useLanguage();
   const isEn = language === "en";
-  const { videoRef, cameraError, startCamera, stopCamera } = useBijalanCamera();
   const {
-    dinoResult,
-    isModelLoading,
-    loadError,
-    isCalibrated,
-    calibrateAtDistance,
-    detectDinoFrame,
-  } = useBijalanDinoDetection(videoRef, true, language);
+    videoRef,
+    cameraError,
+    facingMode,
+    startCamera,
+    stopCamera,
+  } = useBijalanCamera();
   const {
-    speakDinoGuidance,
-    speakAnnouncement,
-    cancelTTS,
-    baseSpeed,
-    setBaseSpeed,
-    isMuted,
-    toggleMute,
-  } = useBijalanTTS(language);
+    registeredFaces,
+    recognizedMatch,
+    recognizedMatches,
+    faceDiagnostics,
+    isFaceModelReady,
+    recognizeFaceFromVideo,
+    getActiveRecognizedMatch,
+  } = useBijalanFaceRecognition(true);
+
+  const resolveRecognizedPerson = useCallback(() => {
+    const active = getActiveRecognizedMatch();
+    if (!active) return null;
+    return {
+      name: active.name,
+      zone: active.zone,
+      confidence: active.confidence,
+    };
+  }, [getActiveRecognizedMatch]);
+
   const {
     distanceCm,
     isConnected: isBleConnected,
@@ -53,10 +72,32 @@ export default function BijalanCameraDetector() {
     disconnect: disconnectBle,
     sendHapticLevel,
   } = useBluetoothDistanceSensor();
+
+  const {
+    dinoResult,
+    isModelLoading,
+    loadError,
+    isCalibrated,
+    isAutoCalibratedByToF,
+    calibrateAtDistance,
+    detectDinoFrame,
+  } = useBijalanDinoDetection(videoRef, true, language, resolveRecognizedPerson, {
+    isConnected: isBleConnected,
+    distanceCm,
+  });
+  const {
+    speakDinoGuidance,
+    speakAnnouncement,
+    cancelTTS,
+  } = useBijalanTTS(language, {
+    baseSpeed: voiceSpeed,
+    isMuted: isVoiceMuted,
+  });
   const isClientReady = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   const dinoWorkCanvasRef = useRef<HTMLCanvasElement>(null);
   const wasBleConnectedRef = useRef(false);
+  const hasAnnouncedAutoCalRef = useRef(false);
 
   useEffect(() => {
     startCamera();
@@ -72,22 +113,37 @@ export default function BijalanCameraDetector() {
     const timer = window.setInterval(() => {
       if (dinoWorkCanvasRef.current && videoRef.current) {
         detectDinoFrame(dinoWorkCanvasRef.current);
+        recognizeFaceFromVideo(videoRef.current);
       }
     }, 140);
 
     return () => {
       window.clearInterval(timer);
     };
-  }, [isModelLoading, detectDinoFrame, videoRef]);
+  }, [isModelLoading, detectDinoFrame, recognizeFaceFromVideo, videoRef]);
 
-  const res = dinoResult;
+  const res = useMemo(
+    () =>
+      applyRecognizedPersonToDinoResult(
+        dinoResult,
+        recognizedMatch
+          ? {
+            name: recognizedMatch.name,
+            zone: recognizedMatch.zone,
+            confidence: recognizedMatch.confidence,
+          }
+          : null,
+        language
+      ),
+    [dinoResult, recognizedMatch, language]
+  );
   const tofLevel: BleHapticLevel =
     isBleConnected && distanceCm !== null && distanceCm > 0
       ? distanceCm < 25
         ? 2
         : distanceCm < 50
-        ? 1
-        : 0
+          ? 1
+          : 0
       : 0;
   const dinoLevel: BleHapticLevel = res?.hazardLevel ?? 0;
   const level: BleHapticLevel = tofLevel > dinoLevel ? tofLevel : dinoLevel;
@@ -102,11 +158,25 @@ export default function BijalanCameraDetector() {
             ? "BiJALAN ToF sensor connected."
             : "Sensor ToF BiJALAN terhubung."
           : isEn
-          ? "BiJALAN ToF sensor disconnected."
-          : "Sensor ToF BiJALAN terputus."
+            ? "BiJALAN ToF sensor disconnected."
+            : "Sensor ToF BiJALAN terputus."
       );
     }
   }, [isBleConnected, isEn, speakAnnouncement]);
+
+  useEffect(() => {
+    if (isAutoCalibratedByToF && !hasAnnouncedAutoCalRef.current) {
+      hasAnnouncedAutoCalRef.current = true;
+      speakAnnouncement(
+        isEn
+          ? "Automatic camera calibration with ToF sensor active."
+          : "Kalibrasi kamera otomatis dengan sensor ToF aktif."
+      );
+    }
+    if (!isBleConnected) {
+      hasAnnouncedAutoCalRef.current = false;
+    }
+  }, [isAutoCalibratedByToF, isBleConnected, isEn, speakAnnouncement]);
 
   useEffect(() => {
     if (isBleConnected) {
@@ -115,7 +185,7 @@ export default function BijalanCameraDetector() {
   }, [isBleConnected, level, sendHapticLevel]);
 
   useEffect(() => {
-    if (!dinoResult) return;
+    if (!res) return;
 
     if (tofOverrideActive && distanceCm !== null) {
       const overrideText = isEn
@@ -123,9 +193,9 @@ export default function BijalanCameraDetector() {
         : `Awas! Halangan ${distanceCm} sentimeter di depan.`;
       speakDinoGuidance(
         {
-          ...dinoResult,
+          ...res,
           hazardLevel: tofLevel,
-          recommendedAction: tofLevel === 2 ? "berhenti" : dinoResult.recommendedAction,
+          recommendedAction: tofLevel === 2 ? "berhenti" : res.recommendedAction,
           speechText: overrideText,
         },
         distanceCm
@@ -133,25 +203,8 @@ export default function BijalanCameraDetector() {
       return;
     }
 
-    speakDinoGuidance(dinoResult, distanceCm);
-  }, [dinoResult, distanceCm, tofLevel, tofOverrideActive, isEn, speakDinoGuidance]);
-
-  const speedLabel = isEn
-    ? baseSpeed < 0.95
-      ? "Slow"
-      : baseSpeed > 1.2
-      ? "Fast"
-      : "Normal"
-    : baseSpeed < 0.95
-    ? "Pelan"
-    : baseSpeed > 1.2
-    ? "Cepat"
-    : "Normal";
-  const cycleSpeed = () => {
-    if (baseSpeed < 0.95) setBaseSpeed(1.05);
-    else if (baseSpeed <= 1.2) setBaseSpeed(1.3);
-    else setBaseSpeed(0.85);
-  };
+    speakDinoGuidance(res, distanceCm);
+  }, [res, distanceCm, tofLevel, tofOverrideActive, isEn, speakDinoGuidance]);
 
   const handleCalibrate30 = () => {
     const ok = calibrateAtDistance(30);
@@ -178,42 +231,34 @@ export default function BijalanCameraDetector() {
         ? `Stop! Obstacle ${distanceCm} cm`
         : `Berhenti! Halangan ${distanceCm} cm`
       : isEn
-      ? `Caution! Object ${distanceCm} cm`
-      : `Waspada! Benda ${distanceCm} cm`
+        ? `Caution! Object ${distanceCm} cm`
+        : `Waspada! Benda ${distanceCm} cm`
     : res?.headline ?? (isEn ? "Scanning Path Ahead..." : "Memindai Jalur Depan...");
-  const spokenSubtitle = tofOverrideActive
-    ? isEn
-      ? "Laser ToF sensor detected a close obstacle ahead."
-      : "Sensor laser ToF mendeteksi halangan dekat di depan."
-    : res?.subtitle ??
-      (isEn
-        ? "Point the camera forward, voice guidance will start automatically."
-        : "Arahkan kamera ke depan, panduan suara akan aktif otomatis.");
 
   const ActionIcon =
     tofOverrideActive && tofLevel === 2
       ? OctagonAlert
       : res?.recommendedAction === "berhenti"
-      ? OctagonAlert
-      : res?.recommendedAction === "geser_kiri"
-      ? ArrowLeft
-      : res?.recommendedAction === "geser_kanan"
-      ? ArrowRight
-      : ArrowUp;
+        ? OctagonAlert
+        : res?.recommendedAction === "geser_kiri"
+          ? ArrowLeft
+          : res?.recommendedAction === "geser_kanan"
+            ? ArrowRight
+            : ArrowUp;
 
   return (
     <div
       translate="no"
-      className="notranslate relative w-full h-[64vh] min-h-[430px] bg-slate-950 rounded-3xl overflow-hidden shadow-2xl ring-4 ring-[#00B894]/25 flex flex-col justify-center items-center"
+      className="notranslate relative w-full h-full bg-slate-950 overflow-hidden flex flex-col justify-center items-center"
     >
-      {/* Video Stream Kamera Utama */}
+      {/* Video Stream Kamera Utama Full Layar */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted
         aria-label={isEn ? "BiJALAN walking guide camera active" : "Kamera pemandu jalan BiJALAN aktif"}
-        className="absolute w-full h-full object-cover"
+        className={`absolute inset-0 w-full h-full object-cover ${facingMode === "user" ? "scale-x-[-1]" : ""}`}
       />
 
       {/* Canvas Tersembunyi untuk Inferensi Unified DINOv2 */}
@@ -221,7 +266,7 @@ export default function BijalanCameraDetector() {
 
       {/* Kontrol Kiri Atas: Sensor ToF BLE & Kalibrasi 30cm */}
       {isClientReady && (
-        <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[52%]">
+        <div className="absolute top-8 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[56%]">
           <button
             type="button"
             onClick={isBleConnected ? disconnectBle : connectBle}
@@ -233,14 +278,13 @@ export default function BijalanCameraDetector() {
                   ? "Disconnect BiJALAN ToF and vibration sensor"
                   : "Putuskan sensor ToF dan getar BiJALAN"
                 : isEn
-                ? "Connect BiJALAN ToF and vibration sensor via Bluetooth"
-                : "Hubungkan sensor ToF dan getar BiJALAN lewat Bluetooth"
+                  ? "Connect BiJALAN ToF and vibration sensor via Bluetooth"
+                  : "Hubungkan sensor ToF dan getar BiJALAN lewat Bluetooth"
             }
-            className={`min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 border backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition ${
-              isBleConnected
-                ? "bg-teal-600/95 hover:bg-teal-700 text-white border-teal-300"
-                : "bg-slate-900/85 hover:bg-slate-900 text-white border-white/25"
-            } disabled:opacity-60`}
+            className={`min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 border backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition ${isBleConnected
+              ? "bg-teal-600/95 hover:bg-teal-700 text-white border-teal-300"
+              : "bg-slate-900/85 hover:bg-slate-900 text-white border-white/25"
+              } disabled:opacity-60`}
           >
             {isBleConnected ? (
               <BluetoothConnected className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -253,18 +297,20 @@ export default function BijalanCameraDetector() {
                   ? "Pairing..."
                   : "Menyambung..."
                 : isBleConnected
-                ? distanceCm !== null
-                  ? `ToF ${distanceCm} cm`
+                  ? distanceCm !== null
+                    ? isAutoCalibratedByToF
+                      ? `ToF ${distanceCm} cm · Auto`
+                      : `ToF ${distanceCm} cm`
+                    : isEn
+                      ? "ToF Ready"
+                      : "ToF Aktif"
                   : isEn
-                  ? "ToF Ready"
-                  : "ToF Aktif"
-                : isEn
-                ? "Connect ToF"
-                : "Sensor ToF"}
+                    ? "Connect ToF"
+                    : "Sensor ToF"}
             </span>
           </button>
 
-          {!isCalibrated && (
+          {!isCalibrated && !isBleConnected && (
             <button
               type="button"
               onClick={handleCalibrate30}
@@ -281,57 +327,6 @@ export default function BijalanCameraDetector() {
           )}
         </div>
       )}
-
-      {/* Kontrol Suara Aksesibel (Kanan Atas, Tombol Besar >= 44px) */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={cycleSpeed}
-          aria-label={
-            isEn
-              ? `Current voice speed ${speedLabel}. Tap to change.`
-              : `Kecepatan suara saat ini ${speedLabel}. Ketuk untuk mengubah.`
-          }
-          className="min-h-[44px] px-3.5 rounded-2xl bg-slate-900/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition"
-        >
-          {isEn ? `Voice: ${speedLabel}` : `Suara: ${speedLabel}`}
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleMute}
-          aria-pressed={isMuted}
-          aria-label={
-            isMuted
-              ? isEn
-                ? "Unmute voice guidance"
-                : "Aktifkan panduan suara"
-              : isEn
-              ? "Mute voice guidance"
-              : "Bisukan panduan suara"
-          }
-          title={
-            isMuted
-              ? isEn
-                ? "Unmute voice"
-                : "Aktifkan suara"
-              : isEn
-              ? "Mute voice"
-              : "Bisukan suara"
-          }
-          className={`w-11 h-11 rounded-2xl flex items-center justify-center border backdrop-blur-md shadow-lg active:scale-95 transition ${
-            isMuted
-              ? "bg-rose-600/95 text-white border-rose-300"
-              : "bg-emerald-600/95 text-white border-emerald-300"
-          }`}
-        >
-          {isMuted ? (
-            <VolumeX className="w-5 h-5" aria-hidden="true" />
-          ) : (
-            <Volume2 className="w-5 h-5" aria-hidden="true" />
-          )}
-        </button>
-      </div>
 
       {/* Loading State Aksesibel */}
       {isModelLoading && (
@@ -366,7 +361,56 @@ export default function BijalanCameraDetector() {
 
       {/* Kartu Panduan Utama Ramah Disabilitas (Kontras Tinggi, Fokus pada Instruksi Suara & Arah) */}
       {!isModelLoading && (
-        <div className="absolute bottom-3 left-3 right-3 z-20" role="status" aria-live="polite">
+        <div className="absolute bottom-4 left-3 right-3 z-20 space-y-2" role="status" aria-live="polite">
+          {recognizedMatches.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {recognizedMatches.map((m) => {
+                const pct = Math.round(m.confidence * 100);
+                const zoneLabel = isEn
+                  ? m.zone === "kiri"
+                    ? "Left"
+                    : m.zone === "kanan"
+                      ? "Right"
+                      : "Front"
+                  : m.zone === "kiri"
+                    ? "Kiri"
+                    : m.zone === "kanan"
+                      ? "Kanan"
+                      : "Depan";
+                return (
+                  <div
+                    key={m.id}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-600/95 text-white text-xs font-extrabold border border-teal-300 shadow-lg backdrop-blur-md"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isEn
+                        ? `${m.name} · ${pct}% · ${zoneLabel}`
+                        : `Dikenali: ${m.name} · ${pct}% · ${zoneLabel}`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : registeredFaces.length > 0 ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/80 text-white/95 text-[11px] font-bold border border-white/20 shadow-lg backdrop-blur-md">
+              <Users className="w-3.5 h-3.5 shrink-0 text-teal-300" aria-hidden="true" />
+              <span>
+                {!isFaceModelReady
+                  ? isEn
+                    ? "Loading face AI..."
+                    : "Menyiapkan AI wajah..."
+                  : faceDiagnostics.facesInFrame > 0
+                    ? isEn
+                      ? `Face seen, not matched (${faceDiagnostics.closestDistance ?? "-"})`
+                      : `Wajah terlihat, belum cocok (jarak: ${faceDiagnostics.closestDistance ?? "-"})`
+                    : isEn
+                      ? `Scanning faces (${registeredFaces.length} saved)`
+                      : `Mencari wajah (${registeredFaces.length} terdaftar)`}
+              </span>
+            </div>
+          ) : null}
+
           <div
             className="bg-white/95 backdrop-blur-md rounded-3xl p-4 border-2"
             style={{
@@ -393,9 +437,6 @@ export default function BijalanCameraDetector() {
                   style={{ color: level > 0 ? accent : "#0f172a" }}
                 >
                   {title}
-                </p>
-                <p className="text-slate-700 font-semibold text-[13px] leading-snug mt-1">
-                  {spokenSubtitle}
                 </p>
               </div>
 

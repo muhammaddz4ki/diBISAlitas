@@ -8,6 +8,7 @@ import {
   renderDinoHeatmap,
   type DinoLanguage,
   type DinoNavigationResult,
+  type DinoRecognizedPersonInput,
 } from "../utils/bijalanDinoInference";
 
 export type DinoBackend = "webgpu" | "wasm" | null;
@@ -15,6 +16,22 @@ export type DinoBackend = "webgpu" | "wasm" | null;
 const DINO_UNIFIED_MODEL_PATH = "/models/DinoVision/dinov2_unified_fp32.onnx";
 const MIN_IDLE_COOLDOWN_MS = 240;
 const CALIBRATION_STORAGE_KEY = "bijalan_dino_cal_scale";
+const TOF_AUTO_CAL_MIN_CM = 25;
+const TOF_AUTO_CAL_MAX_CM = 180;
+const TOF_AUTO_CAL_MIN_SCALE = 0.25;
+const TOF_AUTO_CAL_MAX_SCALE = 2.2;
+const TOF_AUTO_CAL_INTERVAL_MS = 1400;
+
+export interface DinoTofReading {
+  isConnected: boolean;
+  distanceCm: number | null;
+}
+
+interface TofCalibrationSample {
+  tofCm: number;
+  unscaledCm: number;
+  at: number;
+}
 
 async function createVerifiedSession(
   modelPath: string
@@ -59,7 +76,9 @@ async function createVerifiedSession(
 export function useBijalanDinoDetection(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   enabled: boolean,
-  language: DinoLanguage = "id"
+  language: DinoLanguage = "id",
+  resolveRecognizedPerson?: () => DinoRecognizedPersonInput | null,
+  tofReading?: DinoTofReading
 ) {
   const [dinoResult, setDinoResult] = useState<DinoNavigationResult | null>(null);
   const [isModelLoading, setIsModelLoading] = useState(false);
@@ -91,6 +110,7 @@ export function useBijalanDinoDetection(
       return false;
     }
   });
+  const [isAutoCalibratedByToF, setIsAutoCalibratedByToF] = useState<boolean>(false);
 
   const sessionRef = useRef<ort.InferenceSession | null>(null);
   const isInferringRef = useRef(false);
@@ -99,6 +119,11 @@ export function useBijalanDinoDetection(
   const smoothZonesRef = useRef<{ leftCm: number; centerCm: number; rightCm: number; floorCm: number } | null>(null);
   const calibrationScaleRef = useRef<number>(calibrationScale);
   const languageRef = useRef<DinoLanguage>(language);
+  const resolveRecognizedPersonRef = useRef(resolveRecognizedPerson);
+  const tofReadingRef = useRef<DinoTofReading | undefined>(tofReading);
+  const tofStableSamplesRef = useRef<TofCalibrationSample[]>([]);
+  const hasAutoCalibratedRef = useRef(false);
+  const lastAutoCalMsRef = useRef(0);
 
   useEffect(() => {
     calibrationScaleRef.current = calibrationScale;
@@ -107,6 +132,18 @@ export function useBijalanDinoDetection(
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
+
+  useEffect(() => {
+    resolveRecognizedPersonRef.current = resolveRecognizedPerson;
+  }, [resolveRecognizedPerson]);
+
+  useEffect(() => {
+    tofReadingRef.current = tofReading;
+    if (!tofReading?.isConnected) {
+      tofStableSamplesRef.current = [];
+      hasAutoCalibratedRef.current = false;
+    }
+  }, [tofReading]);
 
   const calibrateAtDistance = useCallback((targetCm: number = 30) => {
     const currentCenter = smoothZonesRef.current?.centerCm;
@@ -256,6 +293,7 @@ export function useBijalanDinoDetection(
         lastElapsedMsRef.current = elapsed;
 
         const calScale = calibrationScaleRef.current;
+        const recognizedPerson = resolveRecognizedPersonRef.current?.() ?? null;
         const analysis = analyzeFullDinoFrame(
           depthData,
           segLogits,
@@ -265,9 +303,72 @@ export function useBijalanDinoDetection(
           calScale,
           smoothZonesRef.current,
           lumaData,
-          languageRef.current
+          languageRef.current,
+          recognizedPerson
         );
         smoothZonesRef.current = analysis.zones;
+
+        // Kalibrasi skala DINOv2 otomatis menggunakan pembacaan ToF yang stabil (25-180 cm)
+        const tof = tofReadingRef.current;
+        const tofCm = tof?.distanceCm ?? null;
+        if (
+          !tof?.isConnected ||
+          tofCm === null ||
+          !Number.isFinite(tofCm) ||
+          tofCm < TOF_AUTO_CAL_MIN_CM ||
+          tofCm > TOF_AUTO_CAL_MAX_CM ||
+          analysis.isTooDark ||
+          analysis.floorAlert !== "aman"
+        ) {
+          tofStableSamplesRef.current = [];
+        } else {
+          const unscaledCenter = analysis.zones.centerCm / calScale;
+          if (unscaledCenter > 0 && Number.isFinite(unscaledCenter)) {
+            const nowMs = Date.now();
+            const recent = tofStableSamplesRef.current.filter((s) => nowMs - s.at <= 4000);
+            recent.push({ tofCm, unscaledCm: unscaledCenter, at: nowMs });
+            if (recent.length > 5) recent.shift();
+            tofStableSamplesRef.current = recent;
+
+            if (recent.length >= 4 && nowMs - lastAutoCalMsRef.current >= TOF_AUTO_CAL_INTERVAL_MS) {
+              const tofVals = recent.map((s) => s.tofCm);
+              const dinoVals = recent.map((s) => s.unscaledCm);
+              const tofSpread = Math.max(...tofVals) - Math.min(...tofVals);
+              const dinoSpread = Math.max(...dinoVals) - Math.min(...dinoVals);
+
+              if (tofSpread <= 12 && dinoSpread <= 22) {
+                const avgTof = tofVals.reduce((a, b) => a + b, 0) / tofVals.length;
+                const avgUnscaled = dinoVals.reduce((a, b) => a + b, 0) / dinoVals.length;
+                const rawTargetScale = Math.max(
+                  TOF_AUTO_CAL_MIN_SCALE,
+                  Math.min(TOF_AUTO_CAL_MAX_SCALE, avgTof / avgUnscaled)
+                );
+                const alpha = !hasAutoCalibratedRef.current ? 0.65 : 0.2;
+                const blendedScale = Math.max(
+                  MIN_CALIBRATION_SCALE,
+                  Math.min(
+                    MAX_CALIBRATION_SCALE,
+                    Number((calScale * (1 - alpha) + rawTargetScale * alpha).toFixed(3))
+                  )
+                );
+
+                calibrationScaleRef.current = blendedScale;
+                lastAutoCalMsRef.current = nowMs;
+                hasAutoCalibratedRef.current = true;
+                setCalibrationScale(blendedScale);
+                setIsCalibrated(true);
+                setIsAutoCalibratedByToF(true);
+                if (typeof window !== "undefined") {
+                  try {
+                    window.localStorage.setItem(CALIBRATION_STORAGE_KEY, String(blendedScale));
+                  } catch {
+                    // Abaikan jika localStorage penuh/dibatasi
+                  }
+                }
+              }
+            }
+          }
+        }
 
         setDinoResult(analysis);
         setInferenceMs(Math.round(elapsed));
@@ -300,6 +401,7 @@ export function useBijalanDinoDetection(
     fps,
     calibrationScale,
     isCalibrated,
+    isAutoCalibratedByToF,
     calibrateAtDistance,
     resetCalibration,
     detectDinoFrame,
