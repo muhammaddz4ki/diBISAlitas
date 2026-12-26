@@ -18,13 +18,35 @@ export default function LanguageSwitcher({
 }: LanguageSwitcherProps) {
   const { language, setLanguage, toggleLanguage, isLoading } = useLanguage();
   const pathname = usePathname();
-  const isApp = pathname?.startsWith("/app");
+  const isLightPortal = pathname?.startsWith("/app") || pathname?.startsWith("/admin");
 
   // =========================================================================
-  // 1. APP ROUTE SPECIFIC STYLING (/app/*)
-  // The mobile app is strictly light-mode neumorphic design (#f4f6fc).
+  // 1. APP & ADMIN PORTAL SPECIFIC STYLING (/app/* & /admin/*)
+  // Both mobile app and BiPANTAU admin are strictly light-mode neumorphic.
   // =========================================================================
-  if (isApp) {
+  if (isLightPortal) {
+    if (variant === "compact") {
+      return (
+        <button
+          type="button"
+          onClick={toggleLanguage}
+          disabled={isLoading}
+          title={language === "id" ? "Ganti ke Bahasa Inggris" : "Switch to Indonesian"}
+          aria-label={language === "id" ? "Ganti ke Bahasa Inggris" : "Switch to Indonesian"}
+          className={`relative inline-flex items-center justify-center px-3.5 py-1.5 rounded-full text-xs font-black bg-[#E8F4F1] border border-slate-300/80 shadow-[2px_2px_5px_rgba(15,23,42,0.08),-2px_-2px_5px_rgba(255,255,255,0.95)] hover:border-[#00B894] text-slate-800 hover:text-[#008f72] transition-all notranslate cursor-pointer ${className}`}
+          translate="no"
+        >
+          {isLoading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B894]" />
+          ) : (
+            <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 notranslate" translate="no">
+              {language}
+            </span>
+          )}
+        </button>
+      );
+    }
+
     if (variant === "card") {
       return (
         <div
@@ -110,8 +132,8 @@ export default function LanguageSwitcher({
           aria-pressed={language === "id"}
           className={`relative px-3 py-1.5 rounded-full text-xs font-black transition-all duration-200 flex items-center justify-center z-10 ${
             language === "id"
-              ? "text-[#1e7b6d]"
-              : "text-slate-400 hover:text-slate-700"
+              ? "text-[#0f766e]"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           {language === "id" && (
@@ -134,8 +156,8 @@ export default function LanguageSwitcher({
           aria-pressed={language === "en"}
           className={`relative px-3 py-1.5 rounded-full text-xs font-black transition-all duration-200 flex items-center justify-center z-10 ${
             language === "en"
-              ? "text-[#1e7b6d]"
-              : "text-slate-400 hover:text-slate-700"
+              ? "text-[#0f766e]"
+              : "text-slate-600 hover:text-slate-900"
           }`}
         >
           {language === "en" && (

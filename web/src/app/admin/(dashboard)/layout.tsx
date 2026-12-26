@@ -3,14 +3,14 @@
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, AlertTriangle, GraduationCap, LogOut, ShieldAlert, Bell, Clock, History, Map, Megaphone, Settings, Menu, X, Sparkles } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, GraduationCap, HeartHandshake, LogOut, ShieldAlert, Bell, Clock, History, Map, Megaphone, Settings, Menu, X, Sparkles, Users } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { collection, query, orderBy, limit, onSnapshot, doc, getDoc } from "firebase/firestore";
 import { Toaster, toast } from "react-hot-toast";
 import { motion } from "framer-motion";
 
-import { isAdminDemoMode } from "@/lib/adminDemoData";
+import { getAdminDemoRole, isAdminDemoMode, setAdminDemoRole, type BiPantauRole } from "@/lib/adminDemoData";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -19,36 +19,68 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [isChecking, setIsChecking] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [portalRole, setPortalRole] = useState<BiPantauRole>("government");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDemo, setIsDemo] = useState(false);
   // Notification State
   const [notifications, setNotifications] = useState<{id:string, type:string, message:string, time:Date}[]>([]);
   const [showNotif, setShowNotif] = useState(false);
+  const pathnameRef = useRef(pathname);
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   useEffect(() => {
+    let cancelled = false;
     // 1. Cek apakah pengguna berada dalam mode demo (via query param ?demo=true atau sessionStorage)
     if (isAdminDemoMode()) {
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem("dibisalitas_admin_demo_mode", "true");
-      }
-      setIsDemo(true);
-      setUserEmail("admin.demo@dibisalitas.id");
-      setIsChecking(false);
-      setNotifications([
-        {
-          id: "demo-notif-1",
-          type: "emergency",
-          message: "Simulasi: Laporan Darurat SOS Masuk dari Kawasan Sudirman",
-          time: new Date(Date.now() - 1000 * 60 * 15)
-        },
-        {
-          id: "demo-notif-2",
-          type: "obstacle",
-          message: "Simulasi: Rintangan Baru (Guiding Block Rusak) Ditambahkan",
-          time: new Date(Date.now() - 1000 * 60 * 45)
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("dibisalitas_admin_demo_mode", "true");
         }
-      ]);
-      return;
+        const resolvedRole: BiPantauRole =
+          pathnameRef.current.startsWith("/admin/keluarga") || getAdminDemoRole() === "family"
+            ? "family"
+            : "government";
+        setAdminDemoRole(resolvedRole);
+        setPortalRole(resolvedRole);
+        setIsDemo(true);
+        setUserEmail(
+          resolvedRole === "family"
+            ? "keluarga.demo@dibisalitas.id"
+            : "pemerintah.demo@dibisalitas.id"
+        );
+        setIsChecking(false);
+        setNotifications(
+          resolvedRole === "family"
+            ? [
+                {
+                  id: "demo-fam-notif-1",
+                  type: "emergency",
+                  message: "Simulasi Keluarga: Hendra Wijaya berada di Simpang Dukuh Atas",
+                  time: new Date(Date.now() - 1000 * 60 * 10),
+                },
+              ]
+            : [
+                {
+                  id: "demo-notif-1",
+                  type: "emergency",
+                  message: "Simulasi: Laporan Darurat SOS Masuk dari Kawasan Sudirman",
+                  time: new Date(Date.now() - 1000 * 60 * 15),
+                },
+                {
+                  id: "demo-notif-2",
+                  type: "obstacle",
+                  message: "Simulasi: Rintangan Baru (Guiding Block Rusak) Ditambahkan",
+                  time: new Date(Date.now() - 1000 * 60 * 45),
+                },
+              ]
+        );
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -56,18 +88,29 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         router.replace("/admin/login");
         return;
       }
-      // Verifikasi OTORISASI: hanya akun dengan role "admin" yang boleh masuk panel.
+      // Verifikasi OTORISASI: izinkan role "admin"/"government" atau role "family"
       try {
         const snap = await getDoc(doc(db, "users", user.uid));
+        if (cancelled) return;
         const data = snap.data();
-        // Terima dua skema: `isAdmin: true` (dari mobile) ATAU `role: "admin"` (dari web), serta email superadmin
-        const isAdminUser = 
+        const isAdminUser =
           user.email === "superadmin@dibisalitas.id" ||
-          data?.isAdmin === true || 
-          data?.role === "admin";
+          data?.isAdmin === true ||
+          data?.role === "admin" ||
+          data?.role === "government";
+        const isFamilyUser = data?.role === "family";
+
         if (isAdminUser) {
+          setPortalRole("government");
           setUserEmail(user.email);
           setIsChecking(false);
+        } else if (isFamilyUser) {
+          setPortalRole("family");
+          setUserEmail(user.email);
+          setIsChecking(false);
+          if (!pathnameRef.current.startsWith("/admin/keluarga") && pathnameRef.current !== "/admin/profile") {
+            router.replace("/admin/keluarga");
+          }
         } else {
           await signOut(auth);
           router.replace("/admin/login?error=forbidden");
@@ -78,7 +121,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         setAuthError("Gagal memverifikasi akses admin. Periksa koneksi internet lalu muat ulang halaman.");
       }
     });
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [router]);
 
   // Voice Announcer
@@ -101,7 +147,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   // Global Notification Listener
   useEffect(() => {
-    if (isChecking || isDemo) return; // In demo mode, skip Firestore queries to avoid permission errors
+    if (isChecking || isDemo || portalRole === "family") return; // Keluarga memantau di /admin/keluarga tanpa listener admin se-kota
 
     let initialLoadEmergency = true;
     let initialLoadObstacle = true;
@@ -184,18 +230,34 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       unsubEmergency();
       unsubObstacle();
     };
-  }, [isChecking, isDemo]);
+  }, [isChecking, isDemo, portalRole]);
 
   const handleLogout = async () => {
     try {
       if (typeof window !== "undefined") {
         window.sessionStorage.removeItem("dibisalitas_admin_demo_mode");
+        window.sessionStorage.removeItem("dibisalitas_bipantau_demo_role");
       }
       await signOut(auth);
       router.push("/admin/login");
     } catch (error) {
       console.error("Logout error:", error);
     }
+  };
+
+  const handleSwitchDemoRole = (targetRole: BiPantauRole) => {
+    setAdminDemoRole(targetRole);
+    setPortalRole(targetRole);
+    setUserEmail(
+      targetRole === "family"
+        ? "keluarga.demo@dibisalitas.id"
+        : "pemerintah.demo@dibisalitas.id"
+    );
+    router.push(
+      targetRole === "family"
+        ? "/admin/keluarga?demo=true&role=family"
+        : "/admin/dashboard?demo=true&role=government"
+    );
   };
 
   if (isChecking) {
@@ -218,48 +280,83 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
-  const menuItems = [
+  const governmentMenuItems = [
     {
       title: "BiPANTAU",
       href: "/admin/dashboard",
-      icon: <Activity className="w-5 h-5" />
+      icon: <Activity className="w-5 h-5" />,
+    },
+    {
+      title: "Statistik Data",
+      href: "/admin/statistik",
+      icon: <BarChart3 className="w-5 h-5" />,
     },
     {
       title: "Laporan Rintangan",
       href: "/admin/rintangan",
-      icon: <AlertTriangle className="w-5 h-5" />
+      icon: <AlertTriangle className="w-5 h-5" />,
     },
     {
       title: "Riwayat Darurat",
       href: "/admin/history",
-      icon: <History className="w-5 h-5" />
+      icon: <History className="w-5 h-5" />,
     },
     {
       title: "Peta Hotspot",
       href: "/admin/maps",
-      icon: <Map className="w-5 h-5" />
+      icon: <Map className="w-5 h-5" />,
     },
     {
       title: "Pengumuman",
       href: "/admin/pengumuman",
-      icon: <Megaphone className="w-5 h-5" />
+      icon: <Megaphone className="w-5 h-5" />,
     },
     {
       title: "BiKELOLA",
       href: "/admin/bikelola",
-      icon: <GraduationCap className="w-5 h-5" />
+      icon: <GraduationCap className="w-5 h-5" />,
     },
     {
       title: "Studio 3D Isyarat",
       href: "/admin/studio-isyarat",
-      icon: <Sparkles className="w-5 h-5 text-amber-500" />
+      icon: <Sparkles className="w-5 h-5 text-amber-500" />,
     },
     {
       title: "Pengaturan Profil",
       href: "/admin/profile",
-      icon: <Settings className="w-5 h-5" />
-    }
+      icon: <Settings className="w-5 h-5" />,
+    },
   ];
+
+  const familyMenuItems = [
+    {
+      title: "Pantau Keluarga",
+      href: "/admin/keluarga",
+      icon: <HeartHandshake className="w-5 h-5" />,
+    },
+    {
+      title: "SOS Keluarga",
+      href: "/admin/keluarga/sos",
+      icon: <ShieldAlert className="w-5 h-5" />,
+    },
+    {
+      title: "Wajah BiJALAN",
+      href: "/admin/keluarga/wajah",
+      icon: <Users className="w-5 h-5" />,
+    },
+    {
+      title: "Rintangan & Info",
+      href: "/admin/keluarga/info",
+      icon: <Megaphone className="w-5 h-5" />,
+    },
+    {
+      title: "Pengaturan Profil",
+      href: "/admin/profile",
+      icon: <Settings className="w-5 h-5" />,
+    },
+  ];
+
+  const menuItems = portalRole === "family" ? familyMenuItems : governmentMenuItems;
 
   return (
     <div className="h-[100dvh] w-full neo-page flex font-sans text-slate-800 selection:bg-[#00B894]/20 selection:text-[#00B894] overflow-hidden">
@@ -286,7 +383,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <img src="/logo/logo.png" alt="Logo" className="w-12 h-12 object-cover rounded-xl shadow-[4px_4px_10px_#cedcd8,-4px_-4px_10px_#ffffff] shrink-0" />
           <div className="transition-opacity duration-300 lg:opacity-0 lg:group-hover:opacity-100">
             <h1 className="font-extrabold text-xl text-slate-900 tracking-tight">diBISAlitas</h1>
-            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-0.5">Admin Panel</p>
+            <p className="text-[10px] text-[#00B894] font-extrabold uppercase tracking-widest mt-0.5">
+              {portalRole === "family" ? "Portal Keluarga" : "Portal Pemerintah"}
+            </p>
           </div>
         </div>
 
@@ -360,7 +459,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </div>
             <div className="min-w-0 flex-1 transition-opacity duration-300 lg:opacity-0 lg:group-hover:opacity-100">
               <p className="text-sm font-extrabold text-slate-800 truncate">
-                {isDemo ? "Admin (Mode Demo)" : "Administrator"}
+                {portalRole === "family"
+                  ? isDemo
+                    ? "Keluarga (Demo)"
+                    : "Pendamping Keluarga"
+                  : isDemo
+                  ? "Pemerintah (Demo)"
+                  : "Admin Pemerintah"}
               </p>
               <p className="text-xs text-slate-500 font-bold truncate mt-0.5">{userEmail || "admin"}</p>
             </div>
@@ -380,11 +485,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       {/* ── Main Content Area ── */}
       <main className="flex-1 h-full overflow-y-auto overflow-x-hidden relative min-w-0 lg:ml-[5.5rem] peer-hover:lg:ml-72 transition-all duration-300">
-        {/* Desktop Top Right Language Switcher Pill */}
-        <div className="hidden lg:flex fixed top-4 right-8 z-30">
-          <LanguageSwitcher variant="pill" />
-        </div>
-
         {/* Mobile Hamburger Button & Language Switcher */}
         <div className="lg:hidden p-4 sticky top-0 z-20 neo-page/80 backdrop-blur-sm flex items-center justify-between">
           <button 
@@ -412,12 +512,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 </p>
               </div>
             </div>
-            <Link
-              href="/demo"
-              className="w-full lg:w-auto text-center px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-sm transition-colors shrink-0 shadow-sm"
-            >
-              Kembali ke Pusat Demo
-            </Link>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full lg:w-auto">
+              <button
+                type="button"
+                onClick={() =>
+                  handleSwitchDemoRole(portalRole === "family" ? "government" : "family")
+                }
+                className="px-4 py-2.5 rounded-xl bg-white/80 hover:bg-white text-amber-900 border border-amber-500/40 font-extrabold text-xs sm:text-sm transition-colors cursor-pointer"
+              >
+                {portalRole === "family"
+                  ? "Beralih ke Demo Pemerintah"
+                  : "Beralih ke Demo Keluarga"}
+              </button>
+              <Link
+                href="/demo"
+                className="w-full sm:w-auto text-center px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-sm transition-colors shrink-0 shadow-sm"
+              >
+                Kembali ke Pusat Demo
+              </Link>
+            </div>
           </div>
         )}
 

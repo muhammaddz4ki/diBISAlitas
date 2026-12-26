@@ -26,6 +26,32 @@ export interface DemoEmergencyReport {
   createdAt: { seconds: number };
 }
 
+export type BiPantauRole = "government" | "family";
+
+export interface DemoFamilyMember {
+  uid: string;
+  name: string;
+  email: string;
+  phone: string;
+  disabilityType: string;
+  familyCode: string;
+  lastLocationLabel: string;
+  latitude: number;
+  longitude: number;
+  deviceStatus: string;
+  lastActiveAt: { seconds: number };
+}
+
+export interface FamilyCompanionDashboard {
+  id: string;
+  name: string;
+  email: string;
+  relation: string;
+  status: "active" | "pending";
+  sharedMemberIds: string[];
+  addedAt?: { seconds: number };
+}
+
 export interface DemoAnnouncement {
   id: string;
   title: string;
@@ -34,6 +60,8 @@ export interface DemoAnnouncement {
   createdAt: { seconds: number };
   author: string;
 }
+
+const DEMO_ROLE_STORAGE_KEY = "dibisalitas_bipantau_demo_role";
 
 export function isAdminDemoMode(): boolean {
   if (typeof window === "undefined") return false;
@@ -46,21 +74,37 @@ export function isAdminDemoMode(): boolean {
   );
 }
 
+export function getAdminDemoRole(): BiPantauRole {
+  if (typeof window === "undefined") return "government";
+  const urlRole = new URLSearchParams(window.location.search).get("role");
+  if (urlRole === "family" || urlRole === "government") {
+    return urlRole;
+  }
+  const stored = window.sessionStorage.getItem(DEMO_ROLE_STORAGE_KEY);
+  return stored === "family" ? "family" : "government";
+}
+
+export function setAdminDemoRole(role: BiPantauRole): void {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.setItem(DEMO_ROLE_STORAGE_KEY, role);
+}
+
 export function safeFormatDate(
-  timestamp: any,
+  timestamp: unknown,
   options?: Intl.DateTimeFormatOptions
 ): string {
   if (!timestamp) return "-";
   try {
     let date: Date;
+    const tsObj = timestamp as { toDate?: () => Date; seconds?: number; _seconds?: number };
     if (timestamp instanceof Date) {
       date = timestamp;
-    } else if (typeof timestamp?.toDate === "function") {
-      date = timestamp.toDate();
-    } else if (typeof timestamp?.seconds === "number") {
-      date = new Date(timestamp.seconds * 1000);
-    } else if (typeof timestamp?._seconds === "number") {
-      date = new Date(timestamp._seconds * 1000);
+    } else if (typeof tsObj?.toDate === "function") {
+      date = tsObj.toDate();
+    } else if (typeof tsObj?.seconds === "number") {
+      date = new Date(tsObj.seconds * 1000);
+    } else if (typeof tsObj?._seconds === "number") {
+      date = new Date(tsObj._seconds * 1000);
     } else if (typeof timestamp === "number") {
       date = new Date(timestamp);
     } else if (typeof timestamp === "string") {
@@ -194,5 +238,55 @@ export const INITIAL_DEMO_ANNOUNCEMENTS: DemoAnnouncement[] = [
     category: "Komunitas",
     createdAt: { seconds: Math.floor((Date.now() - 172800000) / 1000) },
     author: "Koordinator Relawan",
+  },
+];
+
+export const INITIAL_DEMO_FAMILY_MEMBERS: DemoFamilyMember[] = [
+  {
+    uid: "usr-demo-01",
+    name: "Hendra Wijaya",
+    email: "hendra.wijaya@demo.dibisalitas.id",
+    phone: "081298765432",
+    disabilityType: "Tunanetra",
+    familyCode: "BISA-4829",
+    lastLocationLabel: "Simpang Dukuh Atas / Sudirman, Jakarta Pusat",
+    latitude: -6.1932,
+    longitude: 106.8228,
+    deviceStatus: "BiJALAN Aktif · ToF BLE Tersambung (84%)",
+    lastActiveAt: { seconds: Math.floor((Date.now() - 300000) / 1000) },
+  },
+  {
+    uid: "usr-demo-03",
+    name: "Fajar Nugraha",
+    email: "fajar.nugraha@demo.dibisalitas.id",
+    phone: "087733445566",
+    disabilityType: "Tunarungu",
+    familyCode: "BISA-7193",
+    lastLocationLabel: "Halte TransJakarta Monas, Jakarta Pusat",
+    latitude: -6.1754,
+    longitude: 106.8272,
+    deviceStatus: "BiSAPA Siaga · Baterai 72%",
+    lastActiveAt: { seconds: Math.floor((Date.now() - 1800000) / 1000) },
+  },
+];
+
+export const INITIAL_DEMO_FAMILY_COMPANIONS: FamilyCompanionDashboard[] = [
+  {
+    id: "comp-demo-1",
+    name: "Ibu Sari Wijaya",
+    email: "sari.wijaya@keluarga.id",
+    relation: "Ibu Kandung",
+    status: "active",
+    sharedMemberIds: ["usr-demo-01"],
+    addedAt: { seconds: Math.floor((Date.now() - 86400000) / 1000) },
+  },
+  {
+    id: "comp-demo-2",
+    name: "Budi Santoso",
+    email: "budi.kakak@keluarga.id",
+    relation: "Kakak",
+    status: "active",
+    sharedMemberIds: ["usr-demo-01", "usr-demo-03"],
+    addedAt: { seconds: Math.floor((Date.now() - 43200000) / 1000) },
   },
 ];

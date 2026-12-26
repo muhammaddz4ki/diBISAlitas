@@ -245,12 +245,19 @@ export default function DemoHubPage() {
               ))}
             </div>
 
-            <div className="pt-6 flex flex-wrap gap-4">
+            <div className="pt-6 flex flex-wrap gap-3">
               <Link
-                href="/admin/rintangan?demo=true"
-                className="inline-flex py-4 px-8 rounded-full bg-teal-600 text-white font-extrabold text-sm hover:bg-teal-700 transition-all shadow-[0_0_20px_rgba(20,184,166,0.3)] hover:shadow-[0_0_30px_rgba(20,184,166,0.5)] items-center justify-center gap-2"
+                href="/admin/dashboard?demo=true&role=government"
+                className="inline-flex py-4 px-7 rounded-full bg-teal-600 text-white font-extrabold text-sm hover:bg-teal-700 transition-all shadow-[0_0_20px_rgba(20,184,166,0.3)] hover:shadow-[0_0_30px_rgba(20,184,166,0.5)] items-center justify-center gap-2"
               >
-                <span>Masuk Dashboard BiPANTAU</span>
+                <span>Demo Pemerintah</span>
+                <ExternalLink className="w-4 h-4" />
+              </Link>
+              <Link
+                href="/admin/keluarga?demo=true&role=family"
+                className="inline-flex py-4 px-7 rounded-full bg-white dark:bg-white/10 text-teal-700 dark:text-teal-300 border border-teal-500/40 font-extrabold text-sm hover:bg-teal-50 dark:hover:bg-white/15 transition-all items-center justify-center gap-2"
+              >
+                <span>Demo Keluarga</span>
                 <ExternalLink className="w-4 h-4" />
               </Link>
             </div>

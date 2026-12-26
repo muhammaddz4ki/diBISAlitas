@@ -14,7 +14,8 @@ import {
   EmailAuthProvider
 } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
-import { LogOut, Eye, EyeOff, Save, CheckCircle2, AlertCircle, Volume2, VolumeX, ShieldCheck, Type, Contrast, Sparkles, Palette, Activity } from "lucide-react";
+import { LogOut, Eye, EyeOff, Save, CheckCircle2, AlertCircle, Volume2, VolumeX, ShieldCheck, Type, Contrast, Sparkles, Palette, Activity, Copy, Users } from "lucide-react";
+import { ensureUserFamilyCode } from "@/lib/bipantauFamilyService";
 import { useTalkbackContext } from "@/lib/TalkbackContext";
 import { useAccessibility, FONT_LABELS } from "@/lib/AccessibilityContext";
 import { motion, AnimatePresence, Variants } from "framer-motion";
@@ -41,6 +42,7 @@ export default function ProfilePage() {
   // Form states
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
+  const [familyCode, setFamilyCode] = useState<string>("");
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
 
@@ -57,6 +59,9 @@ export default function ProfilePage() {
         setUser(currentUser);
         setDisplayName(currentUser.displayName || "");
         setEmail(currentUser.email || "");
+        ensureUserFamilyCode(currentUser.uid, currentUser.email || currentUser.uid)
+          .then((code) => setFamilyCode(code))
+          .catch(() => {});
       }
       setLoading(false);
     });
@@ -135,13 +140,14 @@ export default function ProfilePage() {
         showToast("Tidak ada perubahan yang disimpan", "success");
       }
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
+      const authErr = error as { code?: string; message?: string };
       let errorMsg = "Gagal memperbarui profil.";
-      if (error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+      if (authErr.code === 'auth/wrong-password' || authErr.code === 'auth/invalid-credential') {
         errorMsg = "Password Lama tidak sesuai.";
-      } else if (error.message) {
-        errorMsg = error.message;
+      } else if (authErr.message) {
+        errorMsg = authErr.message;
       }
       showToast(errorMsg, "error");
     } finally {
@@ -213,6 +219,65 @@ export default function ProfilePage() {
           animate="show"
           className="space-y-6"
         >
+          {/* Kode Tautan Keluarga (BiPANTAU Keluarga) */}
+          {familyCode && (
+            <motion.div variants={itemVariants} className="bg-transparent rounded-[24px] p-5 shadow-3d border border-white">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#2a9d8f]" />
+                    <h2 className="text-[16px] font-bold text-slate-800 tracking-tight text-3d">
+                      Kode Tautan Keluarga
+                    </h2>
+                  </div>
+                  <p className="text-slate-500 text-[12px] mt-1 leading-relaxed">
+                    Bagikan kode ini kepada keluarga untuk memantau keamanan & darurat Anda di portal BiPANTAU Keluarga.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 bg-[#f4f6fc] border border-white rounded-[18px] px-4 py-3 shadow-[inset_3px_3px_8px_rgba(0,0,0,0.05),_inset_-4px_-4px_10px_rgba(255,255,255,1)]">
+                <span className="font-black text-[20px] tracking-widest text-[#2a9d8f] select-all">
+                  {familyCode}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                        window.speechSynthesis.cancel();
+                        const spelled = familyCode.split("").join(" ");
+                        const u = new SpeechSynthesisUtterance(`Kode keluarga Anda adalah ${spelled}`);
+                        u.lang = "id-ID";
+                        window.speechSynthesis.speak(u);
+                      }
+                    }}
+                    aria-label="Bacakan kode keluarga"
+                    className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-[#2a9d8f] flex items-center justify-center active:scale-95 transition"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(familyCode);
+                        showToast("Kode keluarga disalin", "success");
+                      } catch {
+                        showToast("Salin manual kode di atas", "error");
+                      }
+                    }}
+                    aria-label="Salin kode keluarga"
+                    className="h-10 px-3.5 rounded-xl bg-[#2a9d8f] text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm active:scale-95 transition"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
           {/* Form Management Card */}
           <motion.div variants={itemVariants} className="bg-transparent rounded-[24px] p-5 shadow-3d border border-white">
             <div className="mb-5 px-1">

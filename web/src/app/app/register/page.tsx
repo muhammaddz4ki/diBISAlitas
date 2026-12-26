@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
 import { doc, setDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { Lock, Mail, User as UserIcon, UserPlus, Eye, EyeOff, AlertCircle, ArrowLeft } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { generateFamilyCode } from "@/lib/bipantauFamilyService";
+import { Lock, Mail, User as UserIcon, UserPlus, Eye, EyeOff, AlertCircle } from "lucide-react";
+import { motion, AnimatePresence, type Variants } from "framer-motion";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -47,6 +48,7 @@ export default function RegisterPage() {
         phone: "",
         disabilityType: "Belum Diatur",
         role: "user",
+        familyCode: generateFamilyCode(user.uid),
         isAdmin: false,
         isVerified: false,
         avatarUrl: null,
@@ -57,14 +59,15 @@ export default function RegisterPage() {
 
       router.push("/app/dashboard");
       
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
+      const authErr = err as { code?: string };
       let errorMsg = "Gagal mendaftarkan akun. Silakan coba lagi.";
-      if (err.code === "auth/email-already-in-use") {
+      if (authErr.code === "auth/email-already-in-use") {
         errorMsg = "Email ini sudah terdaftar.";
-      } else if (err.code === "auth/weak-password") {
+      } else if (authErr.code === "auth/weak-password") {
         errorMsg = "Kata sandi terlalu lemah (minimal 6 karakter).";
-      } else if (err.code === "auth/invalid-email") {
+      } else if (authErr.code === "auth/invalid-email") {
         errorMsg = "Format email tidak valid.";
       }
       setError(errorMsg);
@@ -73,7 +76,7 @@ export default function RegisterPage() {
     }
   };
 
-  const containerVariants: any = {
+  const containerVariants: Variants = {
     hidden: { opacity: 0 },
     visible: { 
       opacity: 1,
@@ -81,7 +84,7 @@ export default function RegisterPage() {
     }
   };
 
-  const itemVariants: any = {
+  const itemVariants: Variants = {
     hidden: { y: 20, opacity: 0 },
     visible: { y: 0, opacity: 1, transition: { type: "spring", stiffness: 100, damping: 15 } }
   };
