@@ -12,14 +12,21 @@ declare global {
 declare const self: ServiceWorkerGlobalScope;
 
 const customRuntimeCaching: RuntimeCaching[] = [
-  // Aset 3D GLB & WebAssembly ONNX: CacheFirst agar cepat & tidak 404 saat mode standalone
+  // Model 3D Avatar: NetworkFirst agar pembaruan morph/rig langsung aktif namun tetap siap offline
+  {
+    matcher: ({ url }) => url.pathname.startsWith("/avatars/"),
+    handler: new NetworkFirst({
+      cacheName: "dibisalitas-static-ai-3d-v7",
+      networkTimeoutSeconds: 2,
+    }),
+  },
+  // WebAssembly ONNX & model lokal besar: CacheFirst agar cepat & tidak 404 saat mode standalone
   {
     matcher: ({ url }) =>
-      url.pathname.startsWith("/avatars/") ||
       url.pathname.startsWith("/wasm/") ||
       url.pathname.startsWith("/models/"),
     handler: new CacheFirst({
-      cacheName: "dibisalitas-static-ai-3d-v5",
+      cacheName: "dibisalitas-static-ai-3d-v7",
     }),
   },
   // Rute navigasi & RSC payload Next.js (/app/*, /_rsc): NetworkFirst agar Back/re-enter lancar saat offline
@@ -38,8 +45,17 @@ const customRuntimeCaching: RuntimeCaching[] = [
 
 const precacheList: (PrecacheEntry | string)[] = [
   ...(self.__SW_MANIFEST ?? []),
-  { url: "/avatars/rian_rigged.glb", revision: "tripo3d-v2" },
+  { url: "/avatars/rian_rigged.glb", revision: "tripo3d-cute-v5" },
 ];
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    Promise.all([
+      caches.delete("dibisalitas-static-ai-3d-v5"),
+      caches.delete("dibisalitas-static-ai-3d-v6"),
+    ]).catch(() => false)
+  );
+});
 
 const serwist = new Serwist({
   precacheEntries: precacheList,

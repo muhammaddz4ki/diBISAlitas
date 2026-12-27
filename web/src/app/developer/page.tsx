@@ -33,6 +33,7 @@ export default function DeveloperPage() {
   const [copiedCurl, setCopiedCurl] = useState(false);
 
   // State Interactive API Tester
+  const [testSignLang, setTestSignLang] = useState<"bisindo" | "asl">("bisindo");
   const [testInput, setTestInput] = useState("Aksesibilitas cerdas kemandirian tanpa batas");
   const [apiResult, setApiResult] = useState<any>({
     status: "success",
@@ -86,11 +87,11 @@ export default function DeveloperPage() {
   });
   const [isLoadingApi, setIsLoadingApi] = useState(false);
 
-  const scriptTagCode = `<script\n  src="https://dibisalitas.vercel.app/widget.js"\n  data-position="bottom-right"\n  data-color="#1B9981"\n  defer\n></script>`;
+  const scriptTagCode = `<script\n  src="https://dibisalitas.vercel.app/widget.js"\n  data-position="bottom-right"\n  data-color="#1B9981"\n  data-sign-lang="bisindo"\n  defer\n></script>`;
 
-  const curlSnippet = `curl -X POST https://dibisalitas.vercel.app/api/v1/sign \\\n  -H "Content-Type: application/json" \\\n  -d '{"text": "${testInput.replace(/"/g, '\\"')}"}'`;
+  const curlSnippet = `curl -X POST https://dibisalitas.vercel.app/api/v1/sign \\\n  -H "Content-Type: application/json" \\\n  -d '{"text": "${testInput.replace(/"/g, '\\"')}", "lang": "${testSignLang}"}'`;
 
-  const jsApiSnippet = `// Kontrol programmatic dari JavaScript website host\nwindow.DiBISAWidget.open();\nwindow.DiBISAWidget.translate("Selamat datang di website kami");\n\n// Dengarkan event dari avatar 3D Rian\nwindow.DiBISAWidget.on("ready", () => console.log("Avatar 3D siap"));\nwindow.DiBISAWidget.on("finished", (e) => console.log("Selesai:", e.sentence));`;
+  const jsApiSnippet = `// Kontrol programmatic dari JavaScript website host\nwindow.DiBISAWidget.open();\nwindow.DiBISAWidget.setSignLanguage("${testSignLang}");\nwindow.DiBISAWidget.translate("${testSignLang === "asl" ? "Hello thank you please help" : "Selamat datang di website kami"}");\n\n// Dengarkan event dari avatar 3D Rian\nwindow.DiBISAWidget.on("ready", () => console.log("Avatar 3D siap"));\nwindow.DiBISAWidget.on("finished", (e) => console.log("Selesai:", e.sentence));`;
 
   const handleCopySnippet = () => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -108,13 +109,16 @@ export default function DeveloperPage() {
     }
   };
 
-  const handleRunApiTest = async (overrideText?: string) => {
+  const handleRunApiTest = async (overrideText?: string, overrideLang?: "bisindo" | "asl") => {
     const textToSend = overrideText || testInput;
+    const langToSend = overrideLang || testSignLang;
     if (!textToSend.trim()) return;
 
     setIsLoadingApi(true);
     try {
-      const res = await fetch(`/api/v1/sign?text=${encodeURIComponent(textToSend.trim())}`);
+      const res = await fetch(
+        `/api/v1/sign?text=${encodeURIComponent(textToSend.trim())}&lang=${langToSend}`
+      );
       const data = await res.json();
       setApiResult(data);
     } catch {
@@ -123,6 +127,7 @@ export default function DeveloperPage() {
         status: "success",
         data: {
           inputText: textToSend,
+          signLanguage: langToSend,
           totalTokens: 2,
           totalDurationMs: 2050,
           character: {
@@ -137,11 +142,11 @@ export default function DeveloperPage() {
     }
   };
 
-  const triggerLiveSign = (text: string) => {
+  const triggerLiveSign = (text: string, lang: "bisindo" | "asl" = testSignLang) => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("dibisalitas:translate-sign", {
-          detail: { text },
+          detail: { text, lang },
         })
       );
     }
@@ -311,6 +316,7 @@ export default function DeveloperPage() {
                       {"  "}<span className="text-[#a5b4fc]">src</span>=<span className="text-[#34d399]">&quot;https://dibisalitas.vercel.app/widget.js&quot;</span>{"\n"}
                       {"  "}<span className="text-[#a5b4fc]">data-position</span>=<span className="text-[#34d399]">&quot;bottom-right&quot;</span>{"\n"}
                       {"  "}<span className="text-[#a5b4fc]">data-color</span>=<span className="text-[#34d399]">&quot;#1B9981&quot;</span>{"\n"}
+                      {"  "}<span className="text-[#a5b4fc]">data-sign-lang</span>=<span className="text-[#34d399]">&quot;bisindo&quot;</span> <span className="text-slate-500">&lt;!-- &quot;bisindo&quot; | &quot;asl&quot; --&gt;</span>{"\n"}
                       {"  "}<span className="text-[#fbbf24]">defer</span>{"\n"}
                       <span className="text-[#38bdf8]">&gt;&lt;/script&gt;</span>
                     </code>
@@ -392,13 +398,13 @@ export default function DeveloperPage() {
 
                 <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
                   <div className="text-xs font-mono font-bold text-[#34d399] notranslate" translate="no">
-                    data-server
+                    data-sign-lang
                   </div>
                   <div className="text-xs font-semibold text-slate-200 notranslate" translate="no">
-                    URL Server diBISAlitas
+                    &quot;bisindo&quot; | &quot;asl&quot;
                   </div>
                   <div className="text-xs text-slate-400 leading-relaxed">
-                    {isEn ? "Auto-detects origin or specifies custom instance." : "Otomatis mendeteksi origin atau mengarah ke instance kustom."}
+                    {isEn ? "Selects Indonesian BISINDO or International ASL (136 CC0 mocap clips)." : "Memilih BISINDO (Indonesia) atau ASL Internasional (136 klip mocap CC0)."}
                   </div>
                 </div>
               </div>
@@ -452,9 +458,35 @@ export default function DeveloperPage() {
 
               {/* Interactive API Tester */}
               <div className="p-5 sm:p-6 rounded-2xl bg-white/[0.02] border border-white/10 space-y-4">
-                <label className="text-xs font-bold text-slate-300 block">
-                  {t.promptLabel}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-300 block">
+                    {t.promptLabel}
+                  </label>
+                  <div className="inline-flex p-1 rounded-xl bg-slate-900 border border-slate-700 gap-1">
+                    {(["bisindo", "asl"] as const).map((lng) => (
+                      <button
+                        key={lng}
+                        type="button"
+                        onClick={() => {
+                          setTestSignLang(lng);
+                          const sample =
+                            lng === "asl"
+                              ? "Hello thank you please help"
+                              : "Aksesibilitas cerdas kemandirian tanpa batas";
+                          setTestInput(sample);
+                          handleRunApiTest(sample, lng);
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          testSignLang === lng
+                            ? "bg-[#1B9981] text-white"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {lng === "asl" ? "ASL (International CC0)" : "BISINDO (Indonesia)"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
@@ -462,7 +494,11 @@ export default function DeveloperPage() {
                     value={testInput}
                     onChange={(e) => setTestInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleRunApiTest()}
-                    placeholder="Contoh: Aksesibilitas cerdas, kemandirian tanpa batas..."
+                    placeholder={
+                      testSignLang === "asl"
+                        ? "Example: Hello thank you where is bathroom..."
+                        : "Contoh: Aksesibilitas cerdas, kemandirian tanpa batas..."
+                    }
                     className="flex-1 px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#1B9981]"
                   />
 
@@ -481,7 +517,7 @@ export default function DeveloperPage() {
                     </button>
 
                     <button
-                      onClick={() => triggerLiveSign(testInput)}
+                      onClick={() => triggerLiveSign(testInput, testSignLang)}
                       title="Peragakan langsung di 3D Avatar Rian"
                       className="px-4 py-3 rounded-xl bg-slate-800 text-slate-200 hover:bg-[#1B9981] hover:text-white transition-all text-xs font-bold cursor-pointer"
                     >
@@ -495,13 +531,22 @@ export default function DeveloperPage() {
                   <span className="text-xs text-slate-400 font-semibold mr-1">
                     {isEn ? "Presets:" : "Preset Uji:"}
                   </span>
-                  {[
-                    "Aksesibilitas cerdas",
-                    "Kemandirian tanpa batas",
-                    "Halo terima kasih",
-                    "Pasti bisa",
-                    "POLMAN Bandung",
-                  ].map((phrase) => (
+                  {(testSignLang === "asl"
+                    ? [
+                        "Hello thank you",
+                        "Where is the bathroom?",
+                        "Please help emergency",
+                        "I love you",
+                        "Good morning",
+                      ]
+                    : [
+                        "Aksesibilitas cerdas",
+                        "Kemandirian tanpa batas",
+                        "Halo terima kasih",
+                        "Pasti bisa",
+                        "POLMAN Bandung",
+                      ]
+                  ).map((phrase) => (
                     <button
                       key={phrase}
                       type="button"

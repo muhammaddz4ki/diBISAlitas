@@ -48,6 +48,19 @@ export default function DomDefensiveGuard() {
       }
       return originalInsertBefore.call(this, newNode, referenceNode) as T;
     };
+
+    // Pastikan Service Worker & cache aset 3D lama langsung diperbarui saat reload
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((reg) => void reg.update());
+        })
+        .catch(() => {});
+    }
+    if (typeof window !== "undefined" && "caches" in window) {
+      void window.caches.delete("dibisalitas-static-ai-3d-v5").catch(() => {});
+    }
   }, []);
 
   return null;

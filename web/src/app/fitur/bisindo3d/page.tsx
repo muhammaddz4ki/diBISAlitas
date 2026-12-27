@@ -122,7 +122,8 @@ ws.onmessage = (event) => {
 export default function Bisindo3DApiPage() {
   const [activeTab, setActiveTab] = useState<"embed" | "api" | "websocket">("embed");
   const [copiedCode, setCopiedCode] = useState(false);
-  const [activeSign, setActiveSign] = useState("idle");
+  const [signLang, setSignLang] = useState<"bisindo" | "asl">("bisindo");
+  const [activeSign, setActiveSign] = useState("salam");
   const [isPlaying, setIsPlaying] = useState(true);
 
   const handleCopy = () => {
@@ -132,12 +133,8 @@ export default function Bisindo3DApiPage() {
   };
 
   const handleSignClick = (sign: string) => {
-    setIsPlaying(false);
+    setIsPlaying(true);
     setActiveSign(sign);
-    setTimeout(() => {
-      setActiveSign("idle");
-      setIsPlaying(true);
-    }, 1500);
   };
 
   return (
@@ -218,22 +215,50 @@ export default function Bisindo3DApiPage() {
                 <div className="absolute inset-0 -m-8 rounded-3xl bg-gradient-to-br from-[#1B9981]/5 to-[#00D4AA]/10 dark:from-[#1B9981]/10 dark:to-[#00D4AA]/20 border border-[#1B9981]/10 dark:border-[#00D4AA]/15 backdrop-blur-sm" />
                 
                 {/* Character container */}
-                <div className="relative p-8 flex flex-col items-center gap-6">
-                  <Bisindo3DCharacter isAnimating={isPlaying} currentSign={activeSign} size="lg" />
+                <div className="relative p-8 flex flex-col items-center gap-4">
+                  <div className="inline-flex p-1 rounded-full bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 shadow-sm">
+                    {(["bisindo", "asl"] as const).map((lng) => (
+                      <button
+                        key={lng}
+                        type="button"
+                        onClick={() => {
+                          setSignLang(lng);
+                          setActiveSign(lng === "asl" ? "hello" : "salam");
+                          setIsPlaying(true);
+                        }}
+                        className={`px-3 py-1 rounded-full text-[11px] font-black transition-all cursor-pointer ${
+                          signLang === lng
+                            ? "bg-[#1B9981] text-white"
+                            : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        {lng === "asl" ? "ASL (Intl CC0)" : "BISINDO (ID)"}
+                      </button>
+                    ))}
+                  </div>
+
+                  <Bisindo3DCharacter
+                    isAnimating={isPlaying}
+                    currentSign={activeSign}
+                    signLanguage={signLang}
+                    loop={true}
+                    size="lg"
+                  />
                   
                   {/* Quick sign buttons */}
                   <div className="flex flex-wrap justify-center gap-2 max-w-[280px]">
-                    {["halo", "A", "B", "terima_kasih", "ya"].map((sign) => (
+                    {(signLang === "asl"
+                      ? ["hello", "thank_you", "help", "deaf", "emergency"]
+                      : ["halo", "A", "B", "terima_kasih", "ya"]
+                    ).map((sign) => (
                       <button
                         key={sign}
                         onClick={() => handleSignClick(sign)}
-                        className="px-3 py-1.5 rounded-full text-xs font-bold
-                          bg-white/80 dark:bg-slate-800/80
-                          text-slate-700 dark:text-slate-300
-                          border border-slate-200 dark:border-slate-700
-                          hover:bg-[#1B9981]/10 hover:border-[#1B9981]/40 hover:text-[#1B9981]
-                          dark:hover:bg-[#00D4AA]/10 dark:hover:border-[#00D4AA]/40 dark:hover:text-[#00D4AA]
-                          transition-all duration-200 shadow-sm"
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all duration-200 shadow-sm cursor-pointer ${
+                          activeSign === sign
+                            ? "bg-[#1B9981] text-white border-[#1B9981]"
+                            : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-[#1B9981]/10 hover:border-[#1B9981]/40 hover:text-[#1B9981]"
+                        }`}
                       >
                         {sign.replace("_", " ").toUpperCase()}
                       </button>

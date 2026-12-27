@@ -29,10 +29,13 @@ import {
   processMediaPipeHolisticResults,
   MediaPipeHolisticResults,
 } from "@/utils/mediaPipeHolisticService";
+import { solveKalidokitToMixamo } from "@/utils/kalidokitMixamoAdapter";
+import type { MocapClipData, MocapClipKeyframe } from "@/utils/rianSkeletalEngine";
 import { GESTURE_PRESETS } from "@/lib/bisindoService";
 
 interface LiveMocapRecorderProps {
   onRecordingComplete: (file: File, previewUrl: string, detectedPoseKey: string) => void;
+  onMocapClipCapture?: (clip: MocapClipData, poseKey: string) => void;
   initialPoseKey?: string;
   onPoseChange?: (poseKey: string) => void;
 }
@@ -82,6 +85,7 @@ function computeMediaViewport(
 
 export default function LiveMocapRecorder({
   onRecordingComplete,
+  onMocapClipCapture,
   initialPoseKey = "terima_kasih",
   onPoseChange,
 }: LiveMocapRecorderProps) {
@@ -100,8 +104,12 @@ export default function LiveMocapRecorder({
   const [countdownValue, setCountdownValue] = useState<number>(3);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordProgress, setRecordProgress] = useState<number>(0);
+  const [lastCapturedClip, setLastCapturedClip] = useState<MocapClipData | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const isRecordingRef = useRef<boolean>(false);
+  const recordingStartRef = useRef<number>(0);
+  const capturedFramesRef = useRef<MocapClipKeyframe[]>([]);
 
   // MediaPipe Holistic Deep Learning AI State
   const [aiEngineStatus, setAiEngineStatus] = useState<"loading" | "ready" | "fallback">("loading");
@@ -194,6 +202,23 @@ export default function LiveMocapRecorder({
           const isMirrored = facingMode === "user";
           const res = processMediaPipeHolisticResults(results, activePoseKey, isMirrored);
           latestAiDetectionRef.current = res;
+
+          // Rekam frame kinematika Kalidokit penuh (2 tangan + 30 jari + kepala) jika recording aktif
+          if (isRecordingRef.current) {
+            const imgW = videoRef.current?.videoWidth || 640;
+            const imgH = videoRef.current?.videoHeight || 480;
+            const kalido = solveKalidokitToMixamo(results, {
+              imageSize: { width: imgW, height: imgH },
+              isMirrored,
+            });
+            const elapsedSec = Math.max(0, (performance.now() - recordingStartRef.current) / 1000);
+            capturedFramesRef.current.push({
+              time: Number(elapsedSec.toFixed(4)),
+              charBones: kalido.charBones,
+              fingerBones: kalido.fingerBones,
+              landmarks: res.mocapData,
+            });
+          }
         });
 
         if (isMounted) setAiEngineStatus("ready");
@@ -353,6 +378,10 @@ export default function LiveMocapRecorder({
 
   const beginMediaRecording = () => {
     setIsRecording(true);
+    isRecordingRef.current = true;
+    recordingStartRef.current = performance.now();
+    capturedFramesRef.current = [];
+    setLastCapturedClip(null);
     setRecordProgress(0);
     recordedChunksRef.current = [];
 
@@ -388,11 +417,29 @@ export default function LiveMocapRecorder({
       };
 
       recorder.onstop = () => {
+        isRecordingRef.current = false;
         const blob = new Blob(recordedChunksRef.current, { type: mimeType });
         const videoFile = new File([blob], `live_mocap_${Date.now()}.${mimeType.includes("mp4") ? "mp4" : "webm"}`, {
           type: mimeType,
         });
         const previewUrl = URL.createObjectURL(blob);
+
+        if (capturedFramesRef.current.length > 0) {
+          const clip: MocapClipData = {
+            signKey: activePoseKey,
+            language: "bisindo",
+            fps: 30,
+            frameCount: capturedFramesRef.current.length,
+            duration: Number(
+              ((performance.now() - recordingStartRef.current) / 1000).toFixed(3)
+            ),
+            loop: true,
+            frames: [...capturedFramesRef.current],
+          };
+          setLastCapturedClip(clip);
+          onMocapClipCapture?.(clip, activePoseKey);
+        }
+
         setIsRecording(false);
         setRecordProgress(100);
         onRecordingComplete(videoFile, previewUrl, activePoseKey);
@@ -424,6 +471,7 @@ export default function LiveMocapRecorder({
 
   const createMockRecordingResult = () => {
     setTimeout(() => {
+      isRecordingRef.current = false;
       if (canvasRef.current) {
         canvasRef.current.toBlob((blob) => {
           if (blob) {
@@ -686,6 +734,30 @@ export default function LiveMocapRecorder({
             </>
           )}
         </button>
+
+        {lastCapturedClip && lastCapturedClip.frames && lastCapturedClip.frames.length > 0 && (
+          <div className="mt-2.5 flex items-center justify-between px-3.5 py-2 rounded-xl neo-flat text-xs">
+            <span className="font-bold text-slate-700 flex items-center gap-1.5">
+              <Check className="w-4 h-4 text-[#00B894]" />
+              Kalidokit 3D Mocap siap ({lastCapturedClip.frames.length} keyframe penuh)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const jsonBlob = new Blob([JSON.stringify(lastCapturedClip, null, 2)], {
+                  type: "application/json",
+                });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(jsonBlob);
+                a.download = `${activePoseKey || "bisindo"}_kalidokit_mocap.json`;
+                a.click();
+              }}
+              className="px-3 py-1 rounded-lg bg-[#00B894] text-white font-bold hover:opacity-90 cursor-pointer"
+            >
+              Unduh JSON 3D
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

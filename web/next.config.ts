@@ -63,11 +63,11 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Pastikan MIME type model 3D GLB valid & ter-cache optimal
+        // Pastikan MIME type model 3D GLB valid & selalu revalidasi saat model diperbarui
         source: "/avatars/:path*.glb",
         headers: [
           { key: "Content-Type", value: "model/gltf-binary" },
-          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+          { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
         ],
       },
     ];

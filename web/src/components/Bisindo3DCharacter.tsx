@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import { Play, Pause, RotateCcw, Sparkles } from "lucide-react";
-import { RIAN_GESTURE_FRAMES } from "@/utils/textToSignEngine";
+import { RIAN_GESTURE_FRAMES, type SignToken } from "@/utils/textToSignEngine";
+import type { SignLanguageMode } from "@/utils/rianSkeletalEngine";
 import Rian3DCanvas from "@/components/Rian3DCanvas";
 
 export type AvatarModelId = "rian" | "budi" | "nadia";
@@ -13,6 +14,15 @@ export type AvatarRenderMode = "3d" | "2.5d" | "auto";
 export interface Bisindo3DCharacterProps {
   isAnimating?: boolean;
   currentSign?: string;
+  nextSign?: string | null;
+  loop?: boolean;
+  signLanguage?: SignLanguageMode;
+  sentenceTokens?: SignToken[];
+  sentenceSequenceId?: number;
+  seekTrigger?: { index: number; nonce: number } | null;
+  onSentenceTokenChange?: (index: number) => void;
+  onSentenceComplete?: () => void;
+  on3DClockStateChange?: (active: boolean) => void;
   speed?: number;
   size?: "sm" | "md" | "lg" | "xl";
   avatarModel?: AvatarModelId;
@@ -72,6 +82,15 @@ const DEFAULT_CYCLE = ["salam", "halo", "terima_kasih", "bisa", "tolong", "ya"];
 export default function Bisindo3DCharacter({
   isAnimating = true,
   currentSign = "salam",
+  nextSign = null,
+  loop,
+  signLanguage = "bisindo",
+  sentenceTokens,
+  sentenceSequenceId = 0,
+  seekTrigger = null,
+  onSentenceTokenChange,
+  onSentenceComplete,
+  on3DClockStateChange,
   speed = 1.0,
   size = "md",
   avatarModel = "rian",
@@ -229,6 +248,10 @@ export default function Bisindo3DCharacter({
     !customImage &&
     avatarModel === "rian";
 
+  useEffect(() => {
+    on3DClockStateChange?.(Boolean(is3DActive && sentenceTokens && sentenceTokens.length > 0));
+  }, [is3DActive, sentenceTokens, on3DClockStateChange]);
+
   return (
     <div className="flex flex-col items-center w-full h-full relative select-none">
       {/* 3D Viewport Box */}
@@ -244,7 +267,15 @@ export default function Bisindo3DCharacter({
           <Rian3DCanvas
             key="rian-3d-skeletal-canvas"
             currentSign={activeSign}
+            nextSign={nextSign}
+            loop={loop}
+            signLanguage={signLanguage}
             sentenceType={sentenceType}
+            sentenceTokens={sentenceTokens}
+            sentenceSequenceId={sentenceSequenceId}
+            seekTrigger={seekTrigger}
+            onSentenceTokenChange={onSentenceTokenChange}
+            onSentenceComplete={onSentenceComplete}
             isAnimating={isAnimating}
             speed={speed}
             jacketColor={jacketColor}
@@ -310,7 +341,7 @@ export default function Bisindo3DCharacter({
           {fingerspellingWord ? (
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mb-0.5">
               <Sparkles className="w-3 h-3 text-[#1B9981]" />
-              <span>Ejaan Jari:</span>
+              <span>{signLanguage === "asl" ? "Fingerspelling:" : "Ejaan Jari:"}</span>
               <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1B9981]/10 text-slate-700 text-xs">
                 {fingerspellingWord.toUpperCase().split("").map((ch, idx) => (
                   <span
@@ -330,7 +361,7 @@ export default function Bisindo3DCharacter({
             highlightText && (
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mb-0.5">
                 <Sparkles className="w-3 h-3 text-[#1B9981]" />
-                <span>Gerakan Isyarat:</span>
+                <span>{signLanguage === "asl" ? "ASL Sign:" : "Gerakan Isyarat:"}</span>
                 <span className="px-2 py-0.5 rounded-full bg-[#1B9981]/15 text-[#1B9981] font-black text-sm">
                   {highlightText}
                 </span>
@@ -380,20 +411,21 @@ export default function Bisindo3DCharacter({
           </div>
 
           {/* Pengatur Kecepatan */}
-          <div className="flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          <div className="flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 notranslate" translate="no">
             <span>Kecepatan:</span>
-            {[0.75, 1.0, 1.25].map((s) => (
+            {[0.5, 0.75, 1.0, 1.5, 2.0].map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => onSpeedChange?.(s)}
-                className={`px-2 py-0.5 rounded-lg text-xs font-bold transition-all ${
+                translate="no"
+                className={`px-2 py-0.5 rounded-lg text-xs font-bold tabular-nums transition-all cursor-pointer notranslate ${
                   speed === s
                     ? "bg-[#1B9981] text-white shadow-sm"
                     : "bg-white/80 dark:bg-slate-800 text-slate-600 hover:bg-slate-100"
                 }`}
               >
-                {s}x
+                {`${s}x`}
               </button>
             ))}
           </div>

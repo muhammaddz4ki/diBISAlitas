@@ -17,7 +17,8 @@ import {
   Pause,
   RotateCcw,
   Type,
-  ChevronRight
+  ChevronRight,
+  Globe,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
@@ -30,6 +31,12 @@ import { BisindoItem } from "@/lib/types";
 import Bisindo3DCharacter from "@/components/Bisindo3DCharacter";
 import ModalPortal from "@/components/ModalPortal";
 import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
+import {
+  ASL_DICTIONARY,
+  ASL_MOCAP_FILES,
+  type SignLanguageMode,
+} from "@/utils/aslDictionary";
+import type { BisindoSignEntry } from "@/utils/bisindoDictionary";
 
 type Mastery = "none" | "weak" | "ok" | "master";
 
@@ -80,19 +87,23 @@ function StaticGif({ src, alt, className }: { src: string; alt: string; classNam
   return <canvas ref={canvasRef} className={className} title={alt} />;
 }
 
-function speak(text: string) {
+function speak(text: string, signLang: SignLanguageMode = "bisindo") {
   if (typeof window === "undefined" || !window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = "id-ID";
+  const isAsl = signLang === "asl";
+  u.lang = isAsl ? "en-US" : "id-ID";
   u.rate = 0.9;
-  const idVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().includes("id"));
-  if (idVoice) u.voice = idVoice;
+  const prefVoice = window.speechSynthesis
+    .getVoices()
+    .find((v) => v.lang.toLowerCase().includes(isAsl ? "en" : "id"));
+  if (prefVoice) u.voice = prefVoice;
   window.speechSynthesis.speak(u);
 }
 
 export type UnifiedSign =
   | { type: "3d"; item: BisindoItem }
+  | { type: "asl"; item: BisindoSignEntry; hasMocap: boolean }
   | { type: "static"; item: SignLabel };
 
 const QUICK_PHRASES = [
@@ -103,12 +114,21 @@ const QUICK_PHRASES = [
   "Salam hormat",
 ];
 
+const ASL_QUICK_PHRASES = [
+  "Hello thank you",
+  "Please help me",
+  "Where is the bathroom?",
+  "Call doctor emergency",
+  "I love you",
+];
+
 export default function KamusBisindoPage() {
   const [stats, setStats] = useState<LearningStats | null>(null);
   const [dynamic3DItems, setDynamic3DItems] = useState<BisindoItem[]>([]);
   const [selectedSign, setSelectedSign] = useState<UnifiedSign | null>(null);
   const [showDemonstration, setShowDemonstration] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("all");
+  const [signLanguage, setSignLanguage] = useState<SignLanguageMode>("bisindo");
   const [speed3D, setSpeed3D] = useState<number>(1.0);
   const [showRawVideo, setShowRawVideo] = useState(false);
 
@@ -121,6 +141,7 @@ export default function KamusBisindoPage() {
     customDictionary: dynamic3DItems,
     defaultSpeed: 1.0,
     enableTTS: true,
+    signLanguage,
   });
 
   // Subscribe to learning stats
@@ -144,8 +165,24 @@ export default function KamusBisindoPage() {
     return () => unsub();
   }, []);
 
+  const aslDisplayItems = useMemo<UnifiedSign[]>(() => {
+    const entries = Object.values(ASL_DICTIONARY);
+    entries.sort((a, b) => {
+      const aMocap = ASL_MOCAP_FILES[a.key] ? 0 : 1;
+      const bMocap = ASL_MOCAP_FILES[b.key] ? 0 : 1;
+      if (aMocap !== bMocap) return aMocap - bMocap;
+      return a.label.localeCompare(b.label);
+    });
+    return entries.map((item) => ({
+      type: "asl" as const,
+      item,
+      hasMocap: Boolean(ASL_MOCAP_FILES[item.key]),
+    }));
+  }, []);
+
   // Filter items
   const displayItems = useMemo<UnifiedSign[]>(() => {
+    if (activeTab === "asl") return aslDisplayItems;
     const d3dList: UnifiedSign[] = dynamic3DItems.map((item) => ({ type: "3d" as const, item }));
     const staticList: UnifiedSign[] = UMUM_LABELS.map((item) => ({ type: "static" as const, item }));
 
@@ -156,18 +193,27 @@ export default function KamusBisindoPage() {
     if (activeTab === "harian") return d3dList.filter((x) => x.type === "3d" && x.item.category === "harian");
     if (activeTab === "alfabet") return staticList.filter((x) => x.type === "static" && x.item.label.length === 1);
     return [...d3dList, ...staticList];
-  }, [dynamic3DItems, activeTab]);
+  }, [dynamic3DItems, aslDisplayItems, activeTab]);
 
   // Handler Submit Teks ke Interpreter
-  const handleTranslateSentence = (sentenceToPlay?: string) => {
+  const handleTranslateSentence = (sentenceToPlay?: string, overrideLang?: SignLanguageMode) => {
     const targetText = sentenceToPlay || inputText;
     if (!targetText.trim()) return;
 
+    const lang = overrideLang ?? signLanguage;
     setShowInterpreterPlayer(true);
-    player.loadSentence(targetText);
+    player.loadSentence(targetText, lang);
     setTimeout(() => {
       player.play();
     }, 150);
+  };
+
+  const switchLanguageMode = (nextLang: SignLanguageMode) => {
+    setSignLanguage(nextLang);
+    player.stop();
+    player.setSignLanguage(nextLang);
+    setActiveTab(nextLang === "asl" ? "asl" : "all");
+    setInputText(nextLang === "asl" ? "Hello thank you" : "Halo terima kasih");
   };
 
   return (
@@ -181,23 +227,46 @@ export default function KamusBisindoPage() {
             </div>
             <div>
               <h1 className="text-[24px] font-black text-slate-800 tracking-tight leading-none text-3d">
-                Kamus BISINDO
+                {signLanguage === "asl" ? "Kamus ASL Internasional" : "Kamus BISINDO"}
               </h1>
               <p className="text-slate-500 text-[12px] font-bold mt-1.5 uppercase tracking-wide text-3d flex items-center gap-1.5">
                 <span>{displayItems.length} Isyarat</span>
                 <span>•</span>
-                <span className="text-indigo-600 font-extrabold">{dynamic3DItems.length} 3D Rian POLMAN</span>
+                <span className="text-indigo-600 font-extrabold">
+                  {signLanguage === "asl"
+                    ? `${Object.keys(ASL_MOCAP_FILES).length} CC0 Mocap 3D`
+                    : `${dynamic3DItems.length} 3D Rian POLMAN`}
+                </span>
               </p>
             </div>
           </div>
 
-          <Link
-            href="/app/bipintar"
-            aria-label="Kembali"
-            className="w-11 h-11 flex items-center justify-center rounded-full bg-[#f4f6fc] shadow-[inset_2px_2px_5px_rgba(0,0,0,0.05),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border border-white active:scale-95 transition-transform shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-5 h-5 text-indigo-600 drop-shadow-sm" strokeWidth={2.5} />
-          </Link>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex p-1 rounded-full bg-white/90 border border-indigo-100 shadow-sm">
+              {(["bisindo", "asl"] as const).map((lng) => (
+                <button
+                  key={lng}
+                  type="button"
+                  onClick={() => switchLanguageMode(lng)}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-black uppercase transition-all cursor-pointer ${
+                    signLanguage === lng
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-500 hover:text-indigo-600"
+                  }`}
+                >
+                  {lng === "asl" ? "ASL (Intl)" : "BISINDO (ID)"}
+                </button>
+              ))}
+            </div>
+
+            <Link
+              href="/app/bipintar"
+              aria-label="Kembali"
+              className="w-11 h-11 flex items-center justify-center rounded-full bg-[#f4f6fc] shadow-[inset_2px_2px_5px_rgba(0,0,0,0.05),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border border-white active:scale-95 transition-transform shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5 text-indigo-600 drop-shadow-sm" strokeWidth={2.5} />
+            </Link>
+          </div>
         </div>
 
         {/* Filter Tab Chips */}
@@ -205,6 +274,7 @@ export default function KamusBisindoPage() {
           {[
             { id: "all", label: "Semua" },
             { id: "3d", label: "3D Rian POLMAN" },
+            { id: "asl", label: "ASL Internasional (CC0 Mocap)" },
             { id: "sapaan", label: "Sapaan" },
             { id: "akademik", label: "Akademik" },
             { id: "darurat", label: "Darurat" },
@@ -213,7 +283,16 @@ export default function KamusBisindoPage() {
           ].map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+                if (tab.id === "asl" && signLanguage !== "asl") {
+                  setSignLanguage("asl");
+                  player.setSignLanguage("asl");
+                } else if (tab.id !== "asl" && signLanguage === "asl") {
+                  setSignLanguage("bisindo");
+                  player.setSignLanguage("bisindo");
+                }
+              }}
               className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all border cursor-pointer ${
                 activeTab === tab.id
                   ? "bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/20"
@@ -241,7 +320,7 @@ export default function KamusBisindoPage() {
                   Penerjemah Kalimat ke Isyarat 3D
                 </h2>
                 <p className="text-[11px] text-slate-500 font-medium">
-                  Rian POLMAN memperagakan kalimat kata demi kata
+                  Rian POLMAN memperagakan kalimat penuh secara mengalir dengan ekspresi wajah
                 </p>
               </div>
             </div>
@@ -269,7 +348,11 @@ export default function KamusBisindoPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") handleTranslateSentence();
                 }}
-                placeholder="Ketik kalimat (misal: Halo terima kasih POLMAN)..."
+                placeholder={
+                  signLanguage === "asl"
+                    ? "Ketik kalimat Inggris (misal: Hello thank you where is bathroom)..."
+                    : "Ketik kalimat (misal: Halo terima kasih POLMAN)..."
+                }
                 className="w-full pl-3.5 pr-8 py-3 rounded-2xl bg-[#f4f6fc] border border-indigo-100 text-[13px] font-semibold text-slate-800 placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500/30 transition-all shadow-inner"
               />
               {inputText && (
@@ -296,7 +379,7 @@ export default function KamusBisindoPage() {
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
               Cepat:
             </span>
-            {QUICK_PHRASES.map((phrase) => (
+            {(signLanguage === "asl" ? ASL_QUICK_PHRASES : QUICK_PHRASES).map((phrase) => (
               <button
                 key={phrase}
                 onClick={() => {
@@ -324,6 +407,17 @@ export default function KamusBisindoPage() {
                 <div className="relative w-full h-64 sm:h-72 bg-gradient-to-b from-[#f8fafc] via-[#edf2f7] to-[#d9e2ec] rounded-3xl overflow-hidden shadow-[inset_2px_2px_5px_rgba(0,0,0,0.06),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border-2 border-white flex items-center justify-center">
                   <Bisindo3DCharacter
                     isAnimating={player.isPlaying}
+                    currentSign={player.currentToken?.poseKey || "neutral"}
+                    nextSign={player.nextPoseKey}
+                    loop={!player.isPlaying}
+                    signLanguage={signLanguage}
+                    sentenceType={player.sentenceType}
+                    sentenceTokens={player.tokens}
+                    sentenceSequenceId={player.sequenceId}
+                    seekTrigger={player.seekTrigger}
+                    onSentenceTokenChange={player.syncExternalStep}
+                    onSentenceComplete={player.completeExternalSequence}
+                    on3DClockStateChange={player.setExternalClockActive}
                     speed={player.playbackSpeed}
                     avatarModel="rian"
                     activeFrameUrl={player.activeFrameUrl}
@@ -435,6 +529,32 @@ export default function KamusBisindoPage() {
             );
           }
 
+          if (entry.type === "asl") {
+            const item = entry.item;
+            return (
+              <button
+                key={`asl-${item.key}-${idx}`}
+                onClick={() => {
+                  setSelectedSign(entry);
+                  setShowDemonstration(false);
+                  setShowRawVideo(false);
+                }}
+                className="relative bg-gradient-to-b from-white to-[#eefcf8] border-2 border-emerald-200/80 rounded-[24px] py-4 px-2.5 flex flex-col items-center justify-between shadow-3d shadow-3d-active active:scale-95 transition-all group cursor-pointer min-h-[126px]"
+              >
+                <span className="px-2 py-0.5 rounded-full bg-[#1B9981] text-white text-[9px] font-black shadow-sm flex items-center gap-1 self-end">
+                  <Globe className="w-2.5 h-2.5" />
+                  <span>{entry.hasMocap ? "CC0 3D" : "ASL 3D"}</span>
+                </span>
+                <span className="text-sm font-black text-slate-900 leading-tight text-center my-2">
+                  {item.label}
+                </span>
+                <span className="text-[9px] font-bold text-[#1B9981] uppercase tracking-wider truncate w-full text-center">
+                  {item.category.replace("_", " ")}
+                </span>
+              </button>
+            );
+          }
+
           // Static item
           const l = entry.item;
           const m = masteryOf(stats?.letters?.[String(l.id)]);
@@ -494,7 +614,11 @@ export default function KamusBisindoPage() {
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold">
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
-                      {selectedSign.type === "3d" ? "Asisten 3D Rian (POLMAN)" : "Kamus Isyarat BISINDO"}
+                      {selectedSign.type === "3d"
+                        ? "Asisten 3D Rian (POLMAN)"
+                        : selectedSign.type === "asl"
+                        ? "ASL International 3D (CC0)"
+                        : "Kamus Isyarat BISINDO"}
                     </span>
                   </div>
 
@@ -508,7 +632,49 @@ export default function KamusBisindoPage() {
 
                 {/* Content Renderer */}
                 <div className="flex flex-col items-center text-center">
-                  {selectedSign.type === "3d" ? (
+                  {selectedSign.type === "asl" ? (
+                    <div className="w-full space-y-4">
+                      <div className="relative w-full h-64 sm:h-72 bg-gradient-to-b from-[#f8fafc] via-[#edf2f7] to-[#d9e2ec] rounded-3xl overflow-hidden shadow-[inset_2px_2px_5px_rgba(0,0,0,0.06),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border-2 border-white flex items-center justify-center">
+                        <Bisindo3DCharacter
+                          currentSign={selectedSign.item.key}
+                          signLanguage="asl"
+                          loop={true}
+                          speed={speed3D}
+                          isAnimating={true}
+                          avatarModel="rian"
+                          highlightText={selectedSign.item.label}
+                          subtitle={selectedSign.item.description}
+                        />
+                        <div className="absolute bottom-3 right-3 flex items-center gap-1 bg-white/90 backdrop-blur-md px-2.5 py-1 rounded-full shadow-sm border border-white text-[11px] font-bold text-slate-700 z-20">
+                          <span>Speed:</span>
+                          <button
+                            onClick={() => setSpeed3D((prev) => (prev === 1.0 ? 0.75 : prev === 0.75 ? 1.25 : 1.0))}
+                            className="text-indigo-600 underline font-black"
+                          >
+                            {speed3D}x
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h2 className="text-[26px] font-black text-slate-900 leading-tight">
+                          {selectedSign.item.label}
+                        </h2>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                          {selectedSign.item.description}
+                        </p>
+                      </div>
+
+                      <div className="flex gap-2.5 w-full pt-2">
+                        <button
+                          onClick={() => speak(selectedSign.item.label, "asl")}
+                          className="flex-1 py-3.5 rounded-[20px] bg-[#f4f6fc] shadow-3d border border-white text-indigo-600 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <Volume2 className="w-4 h-4" /> Pronounce (EN)
+                        </button>
+                      </div>
+                    </div>
+                  ) : selectedSign.type === "3d" ? (
                     <div className="w-full space-y-4">
                       {showRawVideo && selectedSign.item.videoRawUrl ? (
                         <div className="w-full h-56 rounded-3xl overflow-hidden bg-black shadow-inner border border-slate-200">
@@ -523,6 +689,8 @@ export default function KamusBisindoPage() {
                         <div className="relative w-full h-64 sm:h-72 bg-gradient-to-b from-[#f8fafc] via-[#edf2f7] to-[#d9e2ec] rounded-3xl overflow-hidden shadow-[inset_2px_2px_5px_rgba(0,0,0,0.06),_inset_-3px_-3px_7px_rgba(255,255,255,1)] border-2 border-white flex items-center justify-center">
                           <Bisindo3DCharacter
                             currentSign={selectedSign.item.id}
+                            signLanguage="bisindo"
+                            loop={true}
                             speed={speed3D}
                             isAnimating={true}
                             avatarModel="rian"

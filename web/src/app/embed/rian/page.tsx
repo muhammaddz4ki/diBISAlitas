@@ -14,9 +14,12 @@ import {
   Hand,
   Volume2,
   VolumeX,
+  Globe,
 } from "lucide-react";
 import Bisindo3DCharacter from "@/components/Bisindo3DCharacter";
 import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
+import { groupTokensByWord } from "@/utils/textToSignEngine";
+import type { SignLanguageMode } from "@/utils/rianSkeletalEngine";
 
 const DEFAULT_QUICK_PHRASES = [
   "Aksesibilitas cerdas",
@@ -27,16 +30,27 @@ const DEFAULT_QUICK_PHRASES = [
   "POLMAN Bandung",
 ];
 
+const ASL_QUICK_PHRASES = [
+  "Hello thank you",
+  "Please help me",
+  "Where is the bathroom?",
+  "Call doctor emergency",
+  "Good morning",
+  "I love you",
+];
+
 export default function EmbedRianPage() {
   const [inputText, setInputText] = useState("");
   const [showDrawer, setShowDrawer] = useState(false);
   const [speed, setSpeed] = useState(1.0);
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const [signLang, setSignLang] = useState<SignLanguageMode>("bisindo");
 
   const sequencePlayer = useSignSequencePlayer({
     defaultSpeed: speed,
     enableTTS: ttsEnabled,
+    signLanguage: signLang,
   });
 
   // Kirim event postMessage ke parent host window
@@ -74,17 +88,30 @@ export default function EmbedRianPage() {
     [sequencePlayer]
   );
 
+  const hasInitUrlRef = useRef(false);
+  const pendingAutoPlayRef = useRef(false);
+
   // Notifikasi DIBISA_READY saat halaman selesai termuat
   useEffect(() => {
     setIsReady(true);
     postToParent({ type: "DIBISA_READY" });
 
-    // Cek parameter URL: ?text=...&autoplay=true&speed=1.0
+    if (hasInitUrlRef.current) return;
+    hasInitUrlRef.current = true;
+
+    // Cek parameter URL: ?text=...&autoplay=true&speed=1.0&lang=asl
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const queryText = params.get("text") || params.get("q");
-      const autoPlay = params.get("autoplay") === "1" || params.get("autoplay") === "true";
+      const autoParam = (params.get("autoplay") || params.get("autoPlay") || "").toLowerCase();
+      const autoPlay = autoParam === "1" || autoParam === "true";
       const paramSpeed = parseFloat(params.get("speed") || "");
+      const paramLang = (params.get("lang") || params.get("signLang") || "").toLowerCase();
+      const resolvedLang: SignLanguageMode = paramLang === "asl" ? "asl" : "bisindo";
+      if (paramLang === "asl") {
+        setSignLang("asl");
+        sequencePlayer.setSignLanguage("asl");
+      }
 
       if (!isNaN(paramSpeed) && paramSpeed > 0) {
         setSpeed(paramSpeed);
@@ -93,14 +120,19 @@ export default function EmbedRianPage() {
 
       if (queryText) {
         setInputText(queryText);
-        if (autoPlay) {
-          handlePlaySentence(queryText);
-        } else {
-          sequencePlayer.loadSentence(queryText);
-        }
+        pendingAutoPlayRef.current = autoPlay;
+        sequencePlayer.loadSentence(queryText, resolvedLang);
       }
     }
-  }, [handlePlaySentence, postToParent, sequencePlayer]);
+  }, [postToParent, sequencePlayer]);
+
+  // Eksekusi autoplay tepat setelah tokens siap (menghindari race condition reset)
+  useEffect(() => {
+    if (pendingAutoPlayRef.current && sequencePlayer.tokens.length > 0 && !sequencePlayer.isPlaying) {
+      pendingAutoPlayRef.current = false;
+      sequencePlayer.play();
+    }
+  }, [sequencePlayer.tokens.length, sequencePlayer.isPlaying, sequencePlayer]);
 
   // Sync state perubahan token/kata ke parent window
   useEffect(() => {
@@ -149,6 +181,17 @@ export default function EmbedRianPage() {
         msgType === "TRANSLATE_TEXT" ||
         msgType === "SET_TEXT"
       ) {
+        if (data.lang === "asl" || data.lang === "bisindo") {
+          const targetLang: SignLanguageMode = data.lang;
+          setSignLang(targetLang);
+          sequencePlayer.setSignLanguage(targetLang);
+          if (textToTranslate) {
+            sequencePlayer.stop();
+            sequencePlayer.loadSentence(String(textToTranslate), targetLang);
+            setTimeout(() => sequencePlayer.play(), 40);
+          }
+          return;
+        }
         if (textToTranslate) {
           handlePlaySentence(String(textToTranslate));
         }
@@ -156,6 +199,17 @@ export default function EmbedRianPage() {
       }
 
       switch (msgType) {
+        case "SET_SIGN_LANGUAGE": {
+          const nextLang: SignLanguageMode =
+            String(data.lang || data.signLang || "").toLowerCase() === "asl" ? "asl" : "bisindo";
+          setSignLang(nextLang);
+          sequencePlayer.setSignLanguage(nextLang);
+          if (sequencePlayer.sentence) {
+            sequencePlayer.loadSentence(sequencePlayer.sentence, nextLang);
+          }
+          postToParent({ type: "DIBISA_SIGN_LANG_CHANGE", lang: nextLang });
+          break;
+        }
         case "PAUSE_SIGN":
           sequencePlayer.pause();
           break;
@@ -260,8 +314,9 @@ export default function EmbedRianPage() {
   }, [handlePlaySentence, postToParent, sequencePlayer, ttsEnabled]);
 
   const handleSpeedCycle = () => {
-    const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
-    const nextIdx = (speeds.indexOf(speed) + 1) % speeds.length;
+    const speeds = [0.5, 0.75, 1.0, 1.5, 2.0];
+    const curIdx = speeds.indexOf(speed);
+    const nextIdx = (curIdx >= 0 ? curIdx + 1 : 2) % speeds.length;
     const newSpeed = speeds[nextIdx];
     setSpeed(newSpeed);
     sequencePlayer.setPlaybackSpeed(newSpeed);
@@ -292,13 +347,26 @@ export default function EmbedRianPage() {
           <X className="w-4 h-4 stroke-[2.5]" />
         </button>
 
-        {/* Lencana Identitas Karakter: Rian POLMAN */}
+        {/* Lencana Identitas Karakter + Pemilih Bahasa Isyarat (BISINDO / ASL) */}
         <div className="flex items-center gap-1.5">
-          {sequencePlayer.tokens.length > 0 && (
-            <span className="px-2 py-1 rounded-full bg-white/90 backdrop-blur-md shadow-xs text-[10px] font-bold text-[#1B9981] border border-white/80">
-              {sequencePlayer.glossSource === "ollama" ? "Gloss AI" : "Lokal"}
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              const nextLang: SignLanguageMode = signLang === "bisindo" ? "asl" : "bisindo";
+              setSignLang(nextLang);
+              sequencePlayer.stop();
+              sequencePlayer.setSignLanguage(nextLang);
+              if (inputText.trim()) {
+                sequencePlayer.loadSentence(inputText.trim(), nextLang);
+              }
+              postToParent({ type: "DIBISA_SIGN_LANG_CHANGE", lang: nextLang });
+            }}
+            title={signLang === "bisindo" ? "Switch to International ASL (CC0 Mocap)" : "Ganti ke BISINDO Indonesia"}
+            className="px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[10px] font-black text-slate-700 hover:bg-[#1B9981] hover:text-white transition-all flex items-center gap-1 border border-white/80 cursor-pointer"
+          >
+            <Globe className="w-3 h-3 text-[#1B9981] group-hover:text-white" />
+            <span>{signLang === "asl" ? "ASL" : "BISINDO"}</span>
+          </button>
           <div className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[11px] font-bold text-slate-700 flex items-center gap-1.5 border border-white/80">
             <span className="w-2 h-2 rounded-full bg-[#1B9981] animate-pulse" />
             <span>Rian (POLMAN)</span>
@@ -315,7 +383,16 @@ export default function EmbedRianPage() {
               ? sequencePlayer.currentToken.poseKey || sequencePlayer.currentToken.displayWord || sequencePlayer.currentToken.rawText
               : "neutral"
           }
+          nextSign={sequencePlayer.nextPoseKey}
+          loop={!sequencePlayer.isPlaying}
+          signLanguage={signLang}
           sentenceType={sequencePlayer.sentenceType}
+          sentenceTokens={sequencePlayer.tokens}
+          sentenceSequenceId={sequencePlayer.sequenceId}
+          seekTrigger={sequencePlayer.seekTrigger}
+          onSentenceTokenChange={sequencePlayer.syncExternalStep}
+          onSentenceComplete={sequencePlayer.completeExternalSequence}
+          on3DClockStateChange={sequencePlayer.setExternalClockActive}
           speed={speed}
           avatarModel="rian"
           activeFrameUrl={
@@ -328,72 +405,77 @@ export default function EmbedRianPage() {
 
       {/* Floating Control Toolbar di Bagian Bawah */}
       <div className="absolute bottom-3 left-0 right-0 z-40 px-3.5 flex flex-col items-center gap-2 pointer-events-auto">
-        {/* Subtitle Badge & Status Progres di Bagian Bawah */}
-      
-        <motion.div
-          key={
-            sequencePlayer.tokens.length > 0
-              ? `${sequencePlayer.currentIndex}-${sequencePlayer.activeFrameUrl}`
-              : "idle"
-          }
-          initial={{ opacity: 0, y: 6, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[270px] text-center notranslate" translate="no"
-        >
-          <span className="truncate flex items-center gap-1">
-            {sequencePlayer.tokens.length > 0 ? (
-              sequencePlayer.isFinished ? (
-                `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
-              ) : sequencePlayer.currentToken?.type === "fingerspelling" &&
-                (sequencePlayer.currentToken.totalLetters ?? 0) > 1 ? (
-                <>
-                  <span className="text-[10px] uppercase text-slate-400 mr-1">Eja:</span>
-                  {sequencePlayer.currentToken.displayWord
-                    .toUpperCase()
-                    .split("")
-                    .map((ch, idx) => (
-                      <span
-                        key={`${ch}-${idx}`}
-                        className={
-                          idx === sequencePlayer.currentToken?.letterIndex
-                            ? "text-[#1B9981] font-black underline underline-offset-2"
-                            : "text-slate-400 font-medium"
-                        }
-                      >
-                        {ch}
-                      </span>
-                    ))}
-                </>
-              ) : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord ? (
-                sequencePlayer.currentToken.displayWord
-              ) : (
-                sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
-              )
-            ) : (
-              "Siap Menerjemahkan"
-            )}
-          </span>
-        </motion.div>
+        {(() => {
+          const wordGroups = groupTokensByWord(sequencePlayer.tokens);
+          const activeGroupIdx = Math.max(
+            0,
+            wordGroups.findIndex(
+              (g) =>
+                sequencePlayer.currentIndex >= g.firstIndex &&
+                sequencePlayer.currentIndex <= g.lastIndex
+            )
+          );
+          return (
+            <>
+              <div
+                className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[275px] text-center notranslate"
+                translate="no"
+              >
+                <span className="truncate flex items-center gap-1">
+                  {sequencePlayer.tokens.length > 0 ? (
+                    sequencePlayer.isFinished ? (
+                      `${signLang === "asl" ? "Completed" : "Selesai"}: "${sequencePlayer.sentence.slice(0, 26)}${sequencePlayer.sentence.length > 26 ? "..." : ""}"`
+                    ) : sequencePlayer.currentToken?.type === "fingerspelling" &&
+                      (sequencePlayer.currentToken.totalLetters ?? 0) > 1 ? (
+                      <>
+                        <span className="text-[10px] uppercase text-slate-400 mr-1">
+                          {signLang === "asl" ? "Spell:" : "Eja:"}
+                        </span>
+                        {sequencePlayer.currentToken.displayWord
+                          .toUpperCase()
+                          .split("")
+                          .map((ch, idx) => (
+                            <span
+                              key={`${ch}-${idx}`}
+                              className={`transition-colors duration-150 ${
+                                idx === sequencePlayer.currentToken?.letterIndex
+                                  ? "text-[#1B9981] font-black underline underline-offset-2"
+                                  : "text-slate-400 font-medium"
+                              }`}
+                            >
+                              {ch}
+                            </span>
+                          ))}
+                      </>
+                    ) : (
+                      sequencePlayer.currentToken?.displayWord ||
+                      sequencePlayer.currentToken?.rawText ||
+                      sequencePlayer.sentence
+                    )
+                  ) : (
+                    <span>{signLang === "asl" ? "Ready to Translate" : "Siap Menerjemahkan"}</span>
+                  )}
+                </span>
+              </div>
 
-        {/* Progress Bar & Word Counter */}
-        {sequencePlayer.tokens.length > 1 && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col items-center gap-1 w-full max-w-[220px]"
-          >
-            <div className="w-full h-1 bg-black/10 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full bg-[#1B9981] rounded-full"
-                animate={{ width: `${sequencePlayer.progress}%` }}
-                transition={{ ease: "linear" }}
-              />
-            </div>
-            <span className="text-[10px] font-bold text-slate-600 bg-white/90 px-2 py-0.5 rounded-full shadow-xs">
-              {Math.min(sequencePlayer.currentIndex + 1, sequencePlayer.tokens.length)} / {sequencePlayer.tokens.length} kata
-            </span>
-          </motion.div>
-        )}
+              {wordGroups.length > 1 && (
+                <div className="flex flex-col items-center gap-1 w-full max-w-[220px]">
+                  <div className="w-full h-1 bg-black/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#1B9981] rounded-full transition-all duration-300 ease-out"
+                      style={{ width: `${sequencePlayer.progress}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-600 bg-white/90 px-2.5 py-0.5 rounded-full shadow-xs notranslate" translate="no">
+                    {signLang === "asl"
+                      ? `${activeGroupIdx + 1} / ${wordGroups.length} signs`
+                      : `${activeGroupIdx + 1} / ${wordGroups.length} kata`}
+                  </span>
+                </div>
+              )}
+            </>
+          );
+        })()}
       
 
       {/* Bilah Kontrol Kaca Frosted */}
@@ -412,7 +494,11 @@ export default function EmbedRianPage() {
               } else if (inputText.trim()) {
                 handlePlaySentence(inputText.trim());
               } else {
-                handlePlaySentence("Pionir Pendidikan Politeknik di Indonesia");
+                handlePlaySentence(
+                  signLang === "asl"
+                    ? "Hello thank you please help"
+                    : "Pionir Pendidikan Politeknik di Indonesia"
+                );
               }
             }}
             className="w-10 h-10 rounded-full bg-[#1B9981] hover:bg-[#157a67] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 cursor-pointer"
@@ -448,12 +534,22 @@ export default function EmbedRianPage() {
 
           {/* 3. Tombol Kecepatan (Speed) */}
           <button
+            type="button"
             onClick={handleSpeedCycle}
-            className="w-10 h-10 rounded-full bg-[#1B9981] hover:bg-[#157a67] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 font-bold text-xs cursor-pointer"
-            title="Ubah Kecepatan"
-            aria-label="Speed"
+            className={`w-10 h-10 rounded-full text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 font-extrabold text-xs tabular-nums cursor-pointer notranslate ${
+              speed === 1.0
+                ? "bg-[#1B9981] hover:bg-[#157a67]"
+                : speed < 1.0
+                ? "bg-sky-600 hover:bg-sky-700"
+                : "bg-emerald-700 hover:bg-emerald-800"
+            }`}
+            translate="no"
+            title={signLang === "asl" ? `Playback Speed: ${speed}x` : `Kecepatan Gerak: ${speed}x`}
+            aria-label={`Speed ${speed}x`}
           >
-            {speed}x
+            <span translate="no" className="notranslate pointer-events-none">
+              {`${speed}x`}
+            </span>
           </button>
 
           {/* 4. Tombol Audio TTS */}
@@ -496,7 +592,7 @@ export default function EmbedRianPage() {
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Ketik kalimat untuk Rian..."
+                  placeholder={signLang === "asl" ? "Type English phrase for ASL..." : "Ketik kalimat untuk Rian..."}
                   className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B9981]"
                 />
                 <button
@@ -510,7 +606,7 @@ export default function EmbedRianPage() {
 
               {/* Frasa Cepat */}
               <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar">
-                {DEFAULT_QUICK_PHRASES.map((phrase) => (
+                {(signLang === "asl" ? ASL_QUICK_PHRASES : DEFAULT_QUICK_PHRASES).map((phrase) => (
                   <button
                     key={phrase}
                     type="button"

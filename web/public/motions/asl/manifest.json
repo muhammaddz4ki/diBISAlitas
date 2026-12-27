@@ -1,0 +1,1057 @@
+{
+  "version": 1,
+  "license": "CC0 (Studio Galt Sign Language Mocap Archive)",
+  "skeleton": "mixamo_rian",
+  "clips": {
+    "0": {
+      "file": "/motions/asl/fs_0.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 0 2024-6-17"
+    },
+    "1": {
+      "file": "/motions/asl/fs_1.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 1 2024-6-15"
+    },
+    "10": {
+      "file": "/motions/asl/fs_10.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 10 2024-6-15"
+    },
+    "2": {
+      "file": "/motions/asl/fs_2.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 2 2024-6-15"
+    },
+    "3": {
+      "file": "/motions/asl/fs_3.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 3 2024-6-15"
+    },
+    "4": {
+      "file": "/motions/asl/fs_4.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 4 2024-6-15"
+    },
+    "5": {
+      "file": "/motions/asl/fs_5.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 5 2024-6-15"
+    },
+    "6": {
+      "file": "/motions/asl/fs_6.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 6 2024-6-15"
+    },
+    "7": {
+      "file": "/motions/asl/fs_7.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 7 2024-6-16"
+    },
+    "8": {
+      "file": "/motions/asl/fs_8.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 8 2024-6-16"
+    },
+    "9": {
+      "file": "/motions/asl/fs_9.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL 9 2024-6-16"
+    },
+    "A": {
+      "file": "/motions/asl/fs_A.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL A 2024-6-16"
+    },
+    "B": {
+      "file": "/motions/asl/fs_B.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL B 2024-6-16"
+    },
+    "C": {
+      "file": "/motions/asl/fs_C.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL C 1 2024-6-16"
+    },
+    "D": {
+      "file": "/motions/asl/fs_D.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL D 2 2024-6-16"
+    },
+    "E": {
+      "file": "/motions/asl/fs_E.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL E 2 2024-6-16"
+    },
+    "F": {
+      "file": "/motions/asl/fs_F.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL F 2024-6-16"
+    },
+    "G": {
+      "file": "/motions/asl/fs_G.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL G 2024-6-16"
+    },
+    "H": {
+      "file": "/motions/asl/fs_H.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL H 2024-6-16"
+    },
+    "I": {
+      "file": "/motions/asl/fs_I.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL I 2 2024-6-16"
+    },
+    "J": {
+      "file": "/motions/asl/fs_J.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL J 2 2024-6-16"
+    },
+    "K": {
+      "file": "/motions/asl/fs_K.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL K 1 2024-6-16"
+    },
+    "L": {
+      "file": "/motions/asl/fs_L.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL L 2024-6-16"
+    },
+    "M": {
+      "file": "/motions/asl/fs_M.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL M 2 2024-6-16"
+    },
+    "N": {
+      "file": "/motions/asl/fs_N.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL N 2 2024-6-16"
+    },
+    "O": {
+      "file": "/motions/asl/fs_O.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL O 2024-6-16"
+    },
+    "P": {
+      "file": "/motions/asl/fs_P.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL P2 2024-6-17"
+    },
+    "Q": {
+      "file": "/motions/asl/fs_Q.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL Q 2 2024-6-17"
+    },
+    "R": {
+      "file": "/motions/asl/fs_R.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL R 3 2024-6-17"
+    },
+    "S": {
+      "file": "/motions/asl/fs_S.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL S 2 2024-6-17"
+    },
+    "T": {
+      "file": "/motions/asl/fs_T.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL T 2 2024-6-17"
+    },
+    "U": {
+      "file": "/motions/asl/fs_U.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL U 2 2024-6-17"
+    },
+    "V": {
+      "file": "/motions/asl/fs_V.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL V 2 2024-6-17"
+    },
+    "W": {
+      "file": "/motions/asl/fs_W.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL W 2 2024-6-17"
+    },
+    "X": {
+      "file": "/motions/asl/fs_X.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL X 1 2024-6-17"
+    },
+    "Y": {
+      "file": "/motions/asl/fs_Y.json",
+      "duration": 0.542,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL Y 2024-6-17"
+    },
+    "Z": {
+      "file": "/motions/asl/fs_Z.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "fingerspelling",
+      "sourceId": "SG ASL Z 2 2024-6-17"
+    },
+    "alert": {
+      "file": "/motions/asl/w_alert.json",
+      "duration": 1.125,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Alert (Inform) 2023-5-17"
+    },
+    "and": {
+      "file": "/motions/asl/w_and.json",
+      "duration": 1.333,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL And 1 2023-6-29"
+    },
+    "answer": {
+      "file": "/motions/asl/w_answer.json",
+      "duration": 1.167,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Answer 1 2023-7-6"
+    },
+    "any": {
+      "file": "/motions/asl/w_any.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Any 1 2023-7-16"
+    },
+    "app": {
+      "file": "/motions/asl/w_app.json",
+      "duration": 1.5,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL App 1 2023-7-23"
+    },
+    "applause": {
+      "file": "/motions/asl/w_applause.json",
+      "duration": 1.042,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Celebrate Deaf Applause 2024-11-22"
+    },
+    "appointment": {
+      "file": "/motions/asl/w_appointment.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Appointment 1 2023-7-29"
+    },
+    "area": {
+      "file": "/motions/asl/w_area.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Area 2023-8-12"
+    },
+    "arrive": {
+      "file": "/motions/asl/w_arrive.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Arrive 2023-8-19"
+    },
+    "ask": {
+      "file": "/motions/asl/w_ask.json",
+      "duration": 1.625,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Ask 1 2023-9-1"
+    },
+    "ask_you": {
+      "file": "/motions/asl/w_ask_you.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Ask you 2023-9-4"
+    },
+    "assist": {
+      "file": "/motions/asl/w_assist.json",
+      "duration": 0.917,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Assist 2023-9-25"
+    },
+    "attention": {
+      "file": "/motions/asl/w_attention.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Attention 2023-10-18"
+    },
+    "baby": {
+      "file": "/motions/asl/w_baby.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Baby 2023-11-28"
+    },
+    "back": {
+      "file": "/motions/asl/w_back.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Back (Spine) Alt 3 2023-11-30"
+    },
+    "bad": {
+      "file": "/motions/asl/w_bad.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Bad 2023-12-14"
+    },
+    "balance": {
+      "file": "/motions/asl/w_balance.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Balance 1 2023-12-17"
+    },
+    "bank": {
+      "file": "/motions/asl/w_bank.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Bank 3 2024-1-5"
+    },
+    "bathroom": {
+      "file": "/motions/asl/w_bathroom.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bathroom 3 2024-2-4"
+    },
+    "because": {
+      "file": "/motions/asl/w_because.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Because 2 2024-2-25"
+    },
+    "bed": {
+      "file": "/motions/asl/w_bed.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bed 2024-3-1"
+    },
+    "before": {
+      "file": "/motions/asl/w_before.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Before 2024-3-9"
+    },
+    "begin": {
+      "file": "/motions/asl/w_begin.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Begin 1 2024-3-10"
+    },
+    "behind": {
+      "file": "/motions/asl/w_behind.json",
+      "duration": 1.75,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Behind 2024-3-13"
+    },
+    "beloved": {
+      "file": "/motions/asl/w_beloved.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Beloved 2024-3-19"
+    },
+    "best": {
+      "file": "/motions/asl/w_best.json",
+      "duration": 1.792,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Best 2 2024-4-3"
+    },
+    "better": {
+      "file": "/motions/asl/w_better.json",
+      "duration": 1.542,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Better 2024-4-6"
+    },
+    "between": {
+      "file": "/motions/asl/w_between.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Between 2024-4-6"
+    },
+    "blind": {
+      "file": "/motions/asl/w_blind.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Blind 2024-5-11"
+    },
+    "body": {
+      "file": "/motions/asl/w_body.json",
+      "duration": 1.25,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Body 2024-6-2"
+    },
+    "book": {
+      "file": "/motions/asl/w_book.json",
+      "duration": 1.417,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Book 2 2024-6-9"
+    },
+    "both": {
+      "file": "/motions/asl/w_both.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Both 3 2024-6-24"
+    },
+    "brainstorm": {
+      "file": "/motions/asl/w_brainstorm.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Brainstorm 2 2024-7-8"
+    },
+    "brand_new": {
+      "file": "/motions/asl/w_brand_new.json",
+      "duration": 1.083,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Brand New 2024-7-10"
+    },
+    "breathe": {
+      "file": "/motions/asl/w_breathe.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Breathe 2024-7-25"
+    },
+    "bridge": {
+      "file": "/motions/asl/w_bridge.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bridge 2 2024-7-26"
+    },
+    "bright": {
+      "file": "/motions/asl/w_bright.json",
+      "duration": 1.583,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bright 1 2024-7-27"
+    },
+    "bring": {
+      "file": "/motions/asl/w_bring.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bring 2024-7-28"
+    },
+    "browse_website": {
+      "file": "/motions/asl/w_browse_website.json",
+      "duration": 1.667,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Browse Website 2024-8-7"
+    },
+    "bus": {
+      "file": "/motions/asl/w_bus.json",
+      "duration": 1.292,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Bus 2024-9-4"
+    },
+    "busy": {
+      "file": "/motions/asl/w_busy.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Busy 2024-9-3"
+    },
+    "but": {
+      "file": "/motions/asl/w_but.json",
+      "duration": 0.75,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL But 2024-9-5"
+    },
+    "buy": {
+      "file": "/motions/asl/w_buy.json",
+      "duration": 1.542,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Buy 2 2024-9-5"
+    },
+    "bye": {
+      "file": "/motions/asl/w_bye.json",
+      "duration": 1.5,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Bye 2024-9-7"
+    },
+    "call_phone": {
+      "file": "/motions/asl/w_call_phone.json",
+      "duration": 1.25,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Call Phone 2024-11-4"
+    },
+    "calm": {
+      "file": "/motions/asl/w_calm.json",
+      "duration": 1.0,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Calm 2024-11-7"
+    },
+    "camera": {
+      "file": "/motions/asl/w_camera.json",
+      "duration": 1.25,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Camera 2024-11-9"
+    },
+    "camera_video": {
+      "file": "/motions/asl/w_camera_video.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Camera Video Alt 2024-11-9"
+    },
+    "carefully": {
+      "file": "/motions/asl/w_carefully.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Carefully 2024-11-11"
+    },
+    "caregiver": {
+      "file": "/motions/asl/w_caregiver.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Caregiver 2024-11-11"
+    },
+    "change_adapt": {
+      "file": "/motions/asl/w_change_adapt.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Change Adapt 2024-12-14"
+    },
+    "chat": {
+      "file": "/motions/asl/w_chat.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Chat 2024-12-24"
+    },
+    "check": {
+      "file": "/motions/asl/w_check.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Check 2024-12-31"
+    },
+    "child": {
+      "file": "/motions/asl/w_child.json",
+      "duration": 1.083,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Child 2025-1-9"
+    },
+    "city": {
+      "file": "/motions/asl/w_city.json",
+      "duration": 0.875,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL City 2025-2-15"
+    },
+    "class": {
+      "file": "/motions/asl/w_class.json",
+      "duration": 1.792,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Class 2025-2-22"
+    },
+    "clean": {
+      "file": "/motions/asl/w_clean.json",
+      "duration": 0.958,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Clean 2025-2-27"
+    },
+    "clear": {
+      "file": "/motions/asl/w_clear.json",
+      "duration": 0.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Clear 2025-2-27"
+    },
+    "close": {
+      "file": "/motions/asl/w_close.json",
+      "duration": 1.0,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Close 2025-2-8"
+    },
+    "close_friend": {
+      "file": "/motions/asl/w_close_friend.json",
+      "duration": 1.5,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Close Friend 2025-2-4"
+    },
+    "cold": {
+      "file": "/motions/asl/w_cold.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Cold 2025-3-8"
+    },
+    "color": {
+      "file": "/motions/asl/w_color.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Color 2025-3-23"
+    },
+    "come": {
+      "file": "/motions/asl/w_come.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Come 2025-3-27"
+    },
+    "come_together": {
+      "file": "/motions/asl/w_come_together.json",
+      "duration": 1.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Come Together 2025-3-26"
+    },
+    "communicate": {
+      "file": "/motions/asl/w_communicate.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Communicate 2 2025-3-31"
+    },
+    "community": {
+      "file": "/motions/asl/w_community.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Community 2025-4-1"
+    },
+    "compare": {
+      "file": "/motions/asl/w_compare.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Compare 2025-4-3"
+    },
+    "complete": {
+      "file": "/motions/asl/w_complete.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Complete 2025-4-15"
+    },
+    "confirm": {
+      "file": "/motions/asl/w_confirm.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Confirm 2025-5-18"
+    },
+    "connect": {
+      "file": "/motions/asl/w_connect.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Connect 2025-5-25"
+    },
+    "contact": {
+      "file": "/motions/asl/w_contact.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Contact 2025-6-8"
+    },
+    "continue": {
+      "file": "/motions/asl/w_continue.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Continue 2025-6-14"
+    },
+    "control": {
+      "file": "/motions/asl/w_control.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Control 2025-6-24"
+    },
+    "copy": {
+      "file": "/motions/asl/w_copy.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Copy 2025-7-9"
+    },
+    "cost": {
+      "file": "/motions/asl/w_cost.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Cost 2025-8-1"
+    },
+    "count": {
+      "file": "/motions/asl/w_count.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Count 2 2025-8-10"
+    },
+    "country": {
+      "file": "/motions/asl/w_country.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Country 2025-8-14"
+    },
+    "create": {
+      "file": "/motions/asl/w_create.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Create 2025-9-18"
+    },
+    "critical_thinking": {
+      "file": "/motions/asl/w_critical_thinking.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Critical Thinking 2025-9-28"
+    },
+    "cross": {
+      "file": "/motions/asl/w_cross.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Cross 2025-10-9"
+    },
+    "crowd_people": {
+      "file": "/motions/asl/w_crowd_people.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Crowd People 2025-10-12"
+    },
+    "cut": {
+      "file": "/motions/asl/w_cut.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Cut 2025-12-15"
+    },
+    "deep": {
+      "file": "/motions/asl/w_deep.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Deep 2026-3-19"
+    },
+    "delay": {
+      "file": "/motions/asl/w_delay.json",
+      "duration": 0.917,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Delay 2026-4-11"
+    },
+    "delete": {
+      "file": "/motions/asl/w_delete.json",
+      "duration": 0.917,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Delete 2026-4-12"
+    },
+    "deliver": {
+      "file": "/motions/asl/w_deliver.json",
+      "duration": 0.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Deliver 2026-4-22"
+    },
+    "depend": {
+      "file": "/motions/asl/w_depend.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Depend 2026-5-18"
+    },
+    "describe": {
+      "file": "/motions/asl/w_describe.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Describe 2 2026-5-25"
+    },
+    "design": {
+      "file": "/motions/asl/w_design.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Design 2026-5-30"
+    },
+    "develop": {
+      "file": "/motions/asl/w_develop.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Develop 2026-6-22"
+    },
+    "different": {
+      "file": "/motions/asl/w_different.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Different 2026-7-21"
+    },
+    "difficult": {
+      "file": "/motions/asl/w_difficult.json",
+      "duration": 1.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Difficult 2026-7-21"
+    },
+    "direct": {
+      "file": "/motions/asl/w_direct.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Direct 2026-7-28"
+    },
+    "direction": {
+      "file": "/motions/asl/w_direction.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Direction Alt 2026-7-27"
+    },
+    "disability": {
+      "file": "/motions/asl/w_disability.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Disability 2026-7-29"
+    },
+    "early": {
+      "file": "/motions/asl/w_early.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Early 2026-11-21"
+    },
+    "easy": {
+      "file": "/motions/asl/w_easy.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Easy 2026-11-21"
+    },
+    "eat": {
+      "file": "/motions/asl/w_eat.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Eat 1 2026-11-21"
+    },
+    "equal": {
+      "file": "/motions/asl/w_equal.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Equal 2025-7-23"
+    },
+    "equal_status": {
+      "file": "/motions/asl/w_equal_status.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Equal Status 2025-7-23"
+    },
+    "everyone": {
+      "file": "/motions/asl/w_everyone.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Everyone 2025-7-23"
+    },
+    "future": {
+      "file": "/motions/asl/w_future.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Future 2025-7-23"
+    },
+    "hello": {
+      "file": "/motions/asl/w_hello.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Hello 2024-6-9"
+    },
+    "my": {
+      "file": "/motions/asl/w_my.json",
+      "duration": 0.792,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL My 2024-6-9"
+    },
+    "my_name_is": {
+      "file": "/motions/asl/w_my_name_is.json",
+      "duration": 1.583,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL My Name Is 2024-6-9"
+    },
+    "open": {
+      "file": "/motions/asl/w_open.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Dilate Open Var 2026-7-25"
+    },
+    "please": {
+      "file": "/motions/asl/w_please.json",
+      "duration": 1.208,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Please 2024-10-13"
+    },
+    "smart": {
+      "file": "/motions/asl/w_smart.json",
+      "duration": 1.417,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Bright Smart 1 2024-7-27"
+    },
+    "this": {
+      "file": "/motions/asl/w_this.json",
+      "duration": 1.667,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL This 2025-7-23"
+    },
+    "where": {
+      "file": "/motions/asl/w_where.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL Where Var 2025-7-24"
+    },
+    "which": {
+      "file": "/motions/asl/w_which.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Which 2025-7-22"
+    },
+    "work": {
+      "file": "/motions/asl/w_work.json",
+      "duration": 1.833,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "SG ASL Associate (Work) 1 2026-11-14"
+    },
+    "you": {
+      "file": "/motions/asl/w_you.json",
+      "duration": 1.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "SG ASL You 2025-7-22"
+    }
+  }
+}

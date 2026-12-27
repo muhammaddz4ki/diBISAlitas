@@ -53,16 +53,40 @@ def calculate_angle_3d(a, b, c):
     return float(np.degrees(angle_rad))
 
 
+def compute_palm_orientation(pts):
+    """
+    Mengestimasi orientasi telapak tangan (pitch, yaw, roll dalam derajat)
+    dari bidang wrist (0) -> index MCP (5) dan pinky MCP (17).
+    """
+    w = pts[0]
+    v_idx = pts[5] - w
+    v_pnk = pts[17] - w
+    n_idx = np.linalg.norm(v_idx)
+    n_pnk = np.linalg.norm(v_pnk)
+    if n_idx < 1e-6 or n_pnk < 1e-6:
+        return [0.0, 0.0, 0.0]
+
+    forward = (v_idx + v_pnk) * 0.5
+    f_norm = np.linalg.norm(forward)
+    if f_norm < 1e-6:
+        return [0.0, 0.0, 0.0]
+    forward = forward / f_norm
+
+    normal = np.cross(v_idx / n_idx, v_pnk / n_pnk)
+    n_len = np.linalg.norm(normal)
+    if n_len > 1e-6:
+        normal = normal / n_len
+
+    pitch = math.degrees(math.asin(float(np.clip(-forward[1], -1.0, 1.0))))
+    yaw = math.degrees(math.atan2(float(forward[0]), float(-forward[2])))
+    roll = math.degrees(math.atan2(float(normal[0]), float(normal[1])))
+    return [round(pitch, 2), round(yaw, 2), round(roll, 2)]
+
+
 def extract_hand_finger_rotations(hand_landmarks_3d):
     """
-    Menghitung rotasi fleksi setiap ruas jari (CMC, MCP, PIP, DIP)
+    Menghitung rotasi fleksi setiap ruas jari (CMC, MCP, PIP, DIP) & orientasi wrist
     dari 21 koordinat 3D tangan standar MediaPipe.
-    0: Wrist
-    1-4: Thumb (CMC, MCP, IP, Tip)
-    5-8: Index (MCP, PIP, DIP, Tip)
-    9-12: Middle (MCP, PIP, DIP, Tip)
-    13-16: Ring (MCP, PIP, DIP, Tip)
-    17-20: Pinky (MCP, PIP, DIP, Tip)
     """
     pts = [np.array([lm.x, lm.y, lm.z]) for lm in hand_landmarks_3d]
 
@@ -70,16 +94,14 @@ def extract_hand_finger_rotations(hand_landmarks_3d):
 
     # Helper untuk menghitung fleksi rantai 4 titik
     def get_finger_flexions(j0, j1, j2, j3):
-        # Sudut ruas 1 (MCP)
         ang_mcp = 180.0 - calculate_angle_3d(wrist, pts[j0], pts[j1])
-        # Sudut ruas 2 (PIP)
         ang_pip = 180.0 - calculate_angle_3d(pts[j0], pts[j1], pts[j2])
-        # Sudut ruas 3 (DIP)
         ang_dip = 180.0 - calculate_angle_3d(pts[j1], pts[j2], pts[j3])
         return [round(ang_mcp, 2), round(ang_pip, 2), round(ang_dip, 2)]
 
     return {
         "wrist_position": [round(float(wrist[0]), 4), round(float(wrist[1]), 4), round(float(wrist[2]), 4)],
+        "wrist_orientation_deg": compute_palm_orientation(pts),
         "thumb": get_finger_flexions(1, 2, 3, 4),
         "index": get_finger_flexions(5, 6, 7, 8),
         "middle": get_finger_flexions(9, 10, 11, 12),
@@ -160,19 +182,30 @@ def process_video_mocap(input_path, output_json, generate_preview=False, preview
             # Hitung sudut siku kanan & kiri
             # 11: left_shoulder, 13: left_elbow, 15: left_wrist
             # 12: right_shoulder, 14: right_elbow, 16: right_wrist
-            r_shoulder = [wl[12].x, wl[12].y, wl[12].z]
-            r_elbow = [wl[14].x, wl[14].y, wl[14].z]
-            r_wrist = [wl[16].x, wl[16].y, wl[16].z]
+            r_shoulder = np.array([wl[12].x, wl[12].y, wl[12].z])
+            r_elbow = np.array([wl[14].x, wl[14].y, wl[14].z])
+            r_wrist = np.array([wl[16].x, wl[16].y, wl[16].z])
             r_elbow_flexion = 180.0 - calculate_angle_3d(r_shoulder, r_elbow, r_wrist)
 
-            l_shoulder = [wl[11].x, wl[11].y, wl[11].z]
-            l_elbow = [wl[13].x, wl[13].y, wl[13].z]
-            l_wrist = [wl[15].x, wl[15].y, wl[15].z]
+            l_shoulder = np.array([wl[11].x, wl[11].y, wl[11].z])
+            l_elbow = np.array([wl[13].x, wl[13].y, wl[13].z])
+            l_wrist = np.array([wl[15].x, wl[15].y, wl[15].z])
             l_elbow_flexion = 180.0 - calculate_angle_3d(l_shoulder, l_elbow, l_wrist)
+
+            r_upper_vec = r_elbow - r_shoulder
+            l_upper_vec = l_elbow - l_shoulder
+            r_arm_pitch = math.degrees(math.atan2(float(-r_upper_vec[1]), float(-r_upper_vec[2] + 1e-6)))
+            r_arm_abduction = math.degrees(math.atan2(float(-r_upper_vec[0]), float(abs(r_upper_vec[1]) + 1e-6)))
+            l_arm_pitch = math.degrees(math.atan2(float(-l_upper_vec[1]), float(-l_upper_vec[2] + 1e-6)))
+            l_arm_abduction = math.degrees(math.atan2(float(l_upper_vec[0]), float(abs(l_upper_vec[1]) + 1e-6)))
 
             frame_info["body_kinematics"] = {
                 "right_elbow_flexion_deg": round(r_elbow_flexion, 2),
                 "left_elbow_flexion_deg": round(l_elbow_flexion, 2),
+                "right_arm_pitch_deg": round(r_arm_pitch, 2),
+                "right_arm_abduction_deg": round(r_arm_abduction, 2),
+                "left_arm_pitch_deg": round(l_arm_pitch, 2),
+                "left_arm_abduction_deg": round(l_arm_abduction, 2),
                 "right_wrist_elevation_y": round(-wl[16].y, 4),
                 "left_wrist_elevation_y": round(-wl[15].y, 4),
             }

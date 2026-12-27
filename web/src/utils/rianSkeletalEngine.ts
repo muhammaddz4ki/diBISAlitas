@@ -21,14 +21,34 @@ import {
   type BisindoSignEntry,
   type BisindoQueueToken,
 } from "./bisindoDictionary";
+import {
+  ASL_DICTIONARY,
+  ASL_MOCAP_FILES,
+  lookupAslEntry,
+  translateTextToAslQueue,
+  fetchAslMocapClip,
+  getAslClipUrl,
+  type SignLanguageMode,
+} from "./aslDictionary";
+import {
+  fetchDynamicMocapClip,
+  getDynamicManifestClipUrl,
+  warmAllDynamicManifests,
+} from "./mocapManifestRegistry";
 
 export {
   BISINDO_DICTIONARY,
   BISINDO_DICTIONARY_STATS,
+  ASL_DICTIONARY,
+  ASL_MOCAP_FILES,
   lookupBisindoEntry,
+  lookupAslEntry,
   translateTextToBisindoQueue,
+  translateTextToAslQueue,
+  fetchAslMocapClip,
+  getAslClipUrl,
 };
-export type { BisindoSignEntry, BisindoQueueToken };
+export type { BisindoSignEntry, BisindoQueueToken, SignLanguageMode };
 
 // 1. Peta Nama Tulang Mixamo Humanoid Model rian_rigged.glb
 export const RIAN_BONES = {
@@ -314,10 +334,11 @@ function createFingerRotations(
   result[`${pfx}Pinky2`] = [pCurl * 0.35, 0, 0];
   result[`${pfx}Pinky3`] = [pCurl * 0.20, 0, 0];
 
-  // Jempol (Thumb)
+  // Jempol (Thumb) 3 ruas penuh
   if (config.thumb) {
     result[`${pfx}Thumb1`] = [config.thumb[0], config.thumb[1], config.thumb[2]];
     result[`${pfx}Thumb2`] = [config.thumb[0] * 0.5, 0, 0];
+    result[`${pfx}Thumb3`] = [config.thumb[0] * 0.35, 0, 0];
   }
 
   return result;
@@ -1051,22 +1072,45 @@ export interface MocapFrameLandmarks {
 export interface MocapClipKeyframe {
   time: number;
   bones?: Record<string, [number, number, number, number] | [number, number, number]>;
+  charBones?: Record<string, [number, number, number]>;
+  fingerBones?: Record<string, [number, number, number]>;
   landmarks?: MocapFrameLandmarks;
 }
 
 export interface MocapClipData {
   signKey: string;
+  language?: SignLanguageMode;
   fps?: number;
+  frameCount?: number;
   duration?: number;
   loop?: boolean;
-  frames: MocapClipKeyframe[];
+  twoHanded?: boolean;
+  sourceId?: string;
+  license?: string;
+  quats?: Record<string, number[]>;
+  frames?: MocapClipKeyframe[];
 }
 
 export type BisindoPhrasePhase = "prep" | "stroke" | "hold" | "coarticulation" | "idle";
 
+export interface SentenceTimelineItem {
+  poseKey: string;
+  durationSec: number;
+  isFingerspelling?: boolean;
+  displayWord?: string;
+  rawText?: string;
+}
+
+interface InternalTimelineSlot extends SentenceTimelineItem {
+  index: number;
+  startSec: number;
+  endSec: number;
+  crossFadeSec: number;
+}
+
 function smoothstep01(t: number): number {
   const x = Math.max(0, Math.min(1, t));
-  return x * x * (3 - 2 * x);
+  return x * x * x * (x * (x * 6 - 15) + 10);
 }
 
 function cubicEaseOut(t: number): number {
@@ -1103,6 +1147,9 @@ export class RianSkeletalController {
 
   private activeSignKey: string = "neutral";
   private activeDictEntry: BisindoSignEntry | null = null;
+  private signLanguage: SignLanguageMode = "bisindo";
+  private lookaheadNextSign: string | null = null;
+  private autoLoop: boolean = false;
   private sentenceType: "statement" | "question" | "urgent" = "statement";
   private signQueue: string[] = [];
   private phraseProgress: number = 0;
@@ -1117,10 +1164,44 @@ export class RianSkeletalController {
   private rightHandLagQ: THREE.Quaternion = new THREE.Quaternion();
   private leftHandLagQ: THREE.Quaternion = new THREE.Quaternion();
 
-  // Hybrid Bridge: Rekaman Mocap JSON
+  // Akumulator & peredam eksponensial untuk NMM & artikulasi stroke agar bebas snap antar kata
+  private frameOverlayAccum: Map<string, { x: number; y: number; z: number }> = new Map();
+  private smoothedOverlayEuler: Map<string, { x: number; y: number; z: number }> = new Map();
+
+  // Ekspresi Wajah 3D (Morph Targets: eyeBlink, eyeWide, browUp, browFurrow, smile, mouthOpen, mouthRound, frown)
+  private morphMeshes: THREE.Mesh[] = [];
+  private morphValues: Record<string, number> = {
+    eyeBlink: 0,
+    eyeWide: 0,
+    browUp: 0,
+    browFurrow: 0,
+    smile: 0.24,
+    mouthOpen: 0,
+    mouthRound: 0,
+    frown: 0,
+  };
+  private nextBlinkClock: number = 2.2;
+  private blinkPhase: number = -1;
+
+  // Timeline Per-Kalimat Kontinu (Overlapping SLERP antar kata tanpa jeda antar token)
+  private sentenceTimeline: InternalTimelineSlot[] = [];
+  private sentenceElapsedSec: number = 0;
+  private sentenceTotalDurationSec: number = 0;
+  private sentenceLastReportedIdx: number = -1;
+  private sentenceFinishedTriggered: boolean = false;
+  private onTimelineStep?: (index: number) => void;
+  private onTimelineComplete?: () => void;
+  private readonly scratchQuatMapA: Map<string, THREE.Quaternion> = new Map();
+  private readonly scratchQuatMapB: Map<string, THREE.Quaternion> = new Map();
+
+  // Hybrid Bridge: Rekaman Mocap JSON + cross-fade snapshot
   private registeredMocapClips: Map<string, MocapClipData> = new Map();
   private activeMocapClip: MocapClipData | null = null;
   private mocapElapsed: number = 0;
+  private crossFadeFromQuats: Map<string, THREE.Quaternion> = new Map();
+  private crossFadeElapsed: number = 0;
+  private crossFadeDuration: number = 0.16;
+  private asyncFetchNonce: number = 0;
 
   // Reusable math objects (zero-allocation di render loop)
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, "XYZ");
@@ -1411,8 +1492,10 @@ export class RianSkeletalController {
     applyCharBone(RIAN_BONES.LEFT_HAND, entry.leftArmPose.hand, entry.twoHanded ? safeArm : 1.0);
 
     // 2. Bentuk 5 Jari Kanan & Kiri (Handshape Preset terkalibrasi ke sumbu telapak Tripo3D)
-    const rightFingers = createFingerRotations("Right", HANDSHAPE_PRESETS[entry.rightHandshape]);
-    const leftFingers = createFingerRotations("Left", HANDSHAPE_PRESETS[entry.leftHandshape]);
+    const rightPreset = HANDSHAPE_PRESETS[entry.rightHandshape] || HANDSHAPE_PRESETS.RELAXED;
+    const leftPreset = HANDSHAPE_PRESETS[entry.leftHandshape] || HANDSHAPE_PRESETS.RELAXED;
+    const rightFingers = createFingerRotations("Right", rightPreset);
+    const leftFingers = createFingerRotations("Left", leftPreset);
     const tempEuler = new THREE.Euler(0, 0, 0, "XYZ");
     const deltaQ = new THREE.Quaternion();
 
@@ -1440,6 +1523,117 @@ export class RianSkeletalController {
   }
 
   /**
+   * Mendaftarkan SkinnedMesh yang memiliki morphTargetDictionary untuk ekspresi wajah 3D.
+   */
+  public registerMorphMeshes(meshes: THREE.Mesh[]): void {
+    this.morphMeshes = meshes.filter(
+      (m) => Boolean(m && m.morphTargetDictionary && Array.isArray(m.morphTargetInfluences))
+    );
+  }
+
+  /**
+   * Memutar satu kalimat penuh dalam satu timeline kontinu (overlap SLERP antar kata 0.22-0.28s)
+   * sehingga tidak terasa patah/berhenti per-kata.
+   */
+  public playSentenceTimeline(
+    items: SentenceTimelineItem[],
+    options?: {
+      language?: SignLanguageMode;
+      sentenceType?: "statement" | "question" | "urgent";
+      onStepChange?: (index: number) => void;
+      onComplete?: () => void;
+    }
+  ): void {
+    if (!items || items.length === 0) {
+      this.stopSentenceTimeline();
+      return;
+    }
+
+    if (options?.language) {
+      this.signLanguage = options.language;
+    }
+    if (options?.sentenceType) {
+      this.sentenceType = options.sentenceType;
+    }
+
+    this.activeMocapClip = null;
+    this.signQueue = [];
+    this.captureCurrentPoseSnapshot(this.crossFadeFromQuats);
+    this.crossFadeElapsed = 0;
+    this.crossFadeDuration = 0.16;
+
+    const slots: InternalTimelineSlot[] = [];
+    let cursor = 0;
+
+    items.forEach((raw, idx) => {
+      const cleanKey = (raw.poseKey || "neutral").trim() || "neutral";
+      const norm = cleanKey.toLowerCase().replace(/[-_ ]/g, "_");
+      const isPause = norm === "neutral" || norm === "idle" || norm === "pause";
+
+      // Durasi pas & overlap agar antar kata menyatu seperti penutur isyarat alami
+      const dur = isPause
+        ? Math.max(0.35, Math.min(0.65, raw.durationSec || 0.45))
+        : raw.isFingerspelling
+        ? Math.max(0.28, Math.min(0.65, raw.durationSec || 0.34))
+        : Math.max(0.55, Math.min(1.85, raw.durationSec || 1.0));
+
+      const nextItem = items[idx + 1];
+      const nextIsLetter = Boolean(nextItem?.isFingerspelling);
+      const overlap =
+        idx < items.length - 1
+          ? Math.min(
+              dur * 0.42,
+              isPause ? 0.18 : raw.isFingerspelling || nextIsLetter ? 0.12 : 0.28
+            )
+          : 0;
+
+      const startSec = cursor;
+      const endSec = startSec + dur;
+      slots.push({
+        ...raw,
+        poseKey: cleanKey,
+        durationSec: dur,
+        index: idx,
+        startSec,
+        endSec,
+        crossFadeSec: overlap,
+      });
+
+      cursor = Math.max(startSec + 0.12, endSec - overlap);
+    });
+
+    this.sentenceTimeline = slots;
+    this.sentenceTotalDurationSec = slots[slots.length - 1]?.endSec || 0;
+    this.sentenceElapsedSec = 0;
+    this.sentenceLastReportedIdx = -1;
+    this.sentenceFinishedTriggered = false;
+    this.onTimelineStep = options?.onStepChange;
+    this.onTimelineComplete = options?.onComplete;
+    this.currentPhase = "stroke";
+  }
+
+  /**
+   * Melompat ke indeks token tertentu di dalam timeline kalimat yang sedang aktif.
+   */
+  public seekSentenceTimeline(index: number): void {
+    const slot = this.sentenceTimeline[index];
+    if (!slot) return;
+    this.sentenceElapsedSec = slot.startSec;
+    this.sentenceLastReportedIdx = index;
+    this.sentenceFinishedTriggered = false;
+  }
+
+  public stopSentenceTimeline(): void {
+    this.sentenceTimeline = [];
+    this.sentenceElapsedSec = 0;
+    this.sentenceTotalDurationSec = 0;
+    this.sentenceLastReportedIdx = -1;
+    this.sentenceFinishedTriggered = false;
+    this.onTimelineStep = undefined;
+    this.onTimelineComplete = undefined;
+  }
+
+  /**
    * Menetapkan tipe kalimat aktif ("statement" | "question" | "urgent") untuk modulasi NMM.
    */
   public setSentenceType(type: "statement" | "question" | "urgent"): void {
@@ -1447,10 +1641,61 @@ export class RianSkeletalController {
   }
 
   /**
-   * Mengembalikan entri kamus BISINDO yang sedang aktif (jika ada).
+   * Mengembalikan entri kamus BISINDO/ASL yang sedang aktif (jika ada).
    */
   public getActiveEntry(): BisindoSignEntry | null {
     return this.activeDictEntry;
+  }
+
+  /**
+   * Mengatur bahasa isyarat aktif pada engine ("bisindo" atau "asl").
+   */
+  public setSignLanguageMode(mode: SignLanguageMode): void {
+    this.signLanguage = mode;
+  }
+
+  public getSignLanguageMode(): SignLanguageMode {
+    return this.signLanguage;
+  }
+
+  /**
+   * Mengambil snapshot quaternion saat ini agar transisi antar kata maupun mocap clip bebas snap.
+   */
+  private captureCurrentPoseSnapshot(outMap: Map<string, THREE.Quaternion>): void {
+    outMap.clear();
+    this.bonesMap.forEach((bone, key) => {
+      const curQ = this.currentQuaternions.get(key) || bone.quaternion;
+      outMap.set(key, this.isValidQuat(curQ) ? curQ.clone() : new THREE.Quaternion());
+    });
+  }
+
+  /**
+   * Menghitung target co-artikulasi untuk kata berikutnya pada bahasa aktif.
+   */
+  private buildCoarticulationTarget(
+    nextKey: string | null | undefined,
+    fallbackEntry: BisindoSignEntry | null,
+    fallbackPose?: BoneEulerAngles
+  ): Map<string, THREE.Quaternion> {
+    if (nextKey) {
+      const nextNorm = nextKey.toLowerCase().replace(/[-_ ]/g, "_");
+      if (nextNorm === "neutral" || nextNorm === "idle" || nextNorm === "pause") {
+        return this.buildPoseQuaternions(SKELETAL_POSE_LIBRARY.neutral, 0.85, true);
+      }
+      const nextEntry =
+        this.signLanguage === "asl"
+          ? lookupAslEntry(nextKey) || lookupBisindoEntry(nextKey)
+          : lookupBisindoEntry(nextKey);
+      if (nextEntry) {
+        return this.buildDictionaryPoseQuaternions(nextEntry, 0.72, 0.48);
+      }
+      const nextPose = resolveSkeletalPose(nextKey);
+      return this.buildPoseQuaternions(nextPose, 0.68, false);
+    }
+    if (fallbackEntry) {
+      return this.buildDictionaryPoseQuaternions(fallbackEntry, 0.90, 0.88);
+    }
+    return this.buildPoseQuaternions(fallbackPose || SKELETAL_POSE_LIBRARY.neutral, 0.86, false);
   }
 
   /**
@@ -1459,24 +1704,51 @@ export class RianSkeletalController {
    */
   public registerMocapClip(signKey: string, clipData: MocapClipData): void {
     const normalized = signKey.toLowerCase().replace(/[-_ ]/g, "_");
-    this.registeredMocapClips.set(normalized, clipData);
+    const nsKey = clipData.language === "asl" ? `asl:${normalized}` : normalized;
+    this.registeredMocapClips.set(nsKey, clipData);
+    if (clipData.language !== "asl" || this.signLanguage === "asl") {
+      this.registeredMocapClips.set(normalized, clipData);
+    }
   }
 
   /**
-   * Memutar klip rekaman mocap JSON secara langsung pada sendi Rian.
+   * Memutar klip rekaman mocap JSON secara langsung pada sendi Rian dengan cross-fade halus.
    */
-  public playMocapClip(clipData: MocapClipData): void {
-    if (!clipData || !Array.isArray(clipData.frames) || clipData.frames.length === 0) {
+  public playMocapClip(
+    clipData: MocapClipData,
+    options?: { crossFadeSec?: number; nextSign?: string | null; loop?: boolean }
+  ): void {
+    const hasFrames = Array.isArray(clipData?.frames) && clipData.frames.length > 0;
+    const hasQuats = Boolean(clipData?.quats && Object.keys(clipData.quats).length > 0);
+    if (!clipData || (!hasFrames && !hasQuats)) {
       return;
     }
+
+    this.captureCurrentPoseSnapshot(this.crossFadeFromQuats);
+    this.crossFadeElapsed = 0;
+    this.crossFadeDuration = options?.crossFadeSec ?? 0.16;
+
     this.activeMocapClip = clipData;
     this.mocapElapsed = 0;
     this.activeSignKey = clipData.signKey || this.activeSignKey;
     this.currentPhase = "stroke";
+    if (options?.nextSign !== undefined) {
+      this.lookaheadNextSign = options.nextSign;
+    }
+    if (options?.loop !== undefined) {
+      this.autoLoop = options.loop;
+    } else if (clipData.loop !== undefined) {
+      this.autoLoop = clipData.loop;
+    }
+
+    const activeCoartKey = this.signQueue[0] || this.lookaheadNextSign;
+    if (activeCoartKey) {
+      this.coartQuaternions = this.buildCoarticulationTarget(activeCoartKey, null);
+    }
   }
 
   /**
-   * Menghentikan playback mocap dan kembali ke mesin prosedural Multi-Phase BISINDO.
+   * Menghentikan playback mocap dan kembali ke mesin prosedural Multi-Phase BISINDO/ASL.
    */
   public stopMocapClip(): void {
     this.activeMocapClip = null;
@@ -1491,15 +1763,21 @@ export class RianSkeletalController {
     this.signQueue = signs.filter((s) => s && s.trim().length > 0);
     if (this.signQueue.length > 0) {
       const next = this.signQueue.shift()!;
-      this.setTargetSign(next);
+      this.setTargetSign(next, {
+        nextSign: this.signQueue[0] || null,
+        loop: false,
+      });
     }
   }
 
   /**
-   * Menjadwalkan kalimat Bahasa Indonesia utuh melalui NLP Tokenizer & Auto-Fingerspelling.
+   * Menjadwalkan kalimat utuh sesuai mode bahasa aktif ("bisindo" | "asl").
    */
   public playSentence(text: string): BisindoQueueToken[] {
-    const tokens = translateTextToBisindoQueue(text);
+    const tokens =
+      this.signLanguage === "asl"
+        ? translateTextToAslQueue(text)
+        : translateTextToBisindoQueue(text);
     if (tokens.length > 0) {
       this.queueSigns(tokens.map((t) => t.key));
     }
@@ -1507,7 +1785,7 @@ export class RianSkeletalController {
   }
 
   /**
-   * Mengembalikan fase BISINDO yang sedang berjalan saat ini.
+   * Mengembalikan fase isyarat yang sedang berjalan saat ini.
    */
   public getCurrentPhase(): BisindoPhrasePhase {
     return this.currentPhase;
@@ -1515,26 +1793,75 @@ export class RianSkeletalController {
 
   /**
    * Menetapkan pose isyarat target baru dan menyiapkan 4-fase Multi-Keyframe
-   * (prep -> stroke -> hold -> coarticulation).
-   * Menggunakan Kamus Penuh BISINDO 3D atau Auto-Fingerspelling A-Z untuk kata OOV.
+   * (prep -> stroke -> hold -> coarticulation) atau memutar klip CC0 ASL mocap.
    */
-  public setTargetSign(signKey: string): void {
-    const cleanKey = (signKey || "neutral").trim() || "neutral";
+  public setTargetSign(
+    signKey: string,
+    options?: {
+      nextSign?: string | null;
+      loop?: boolean;
+      language?: SignLanguageMode;
+    }
+  ): void {
+    this.stopSentenceTimeline();
+    if (options?.language) {
+      this.signLanguage = options.language;
+    }
+    const effectiveLang = this.signLanguage;
+    if (options?.nextSign !== undefined) {
+      this.lookaheadNextSign = options.nextSign;
+    }
+    this.autoLoop = options?.loop ?? (this.lookaheadNextSign ? false : true);
+
+    const rawTrimmed = (signKey || "neutral").trim() || "neutral";
+    const isPrefixedAsl = rawTrimmed.toLowerCase().startsWith("asl:");
+    const cleanKey = isPrefixedAsl ? rawTrimmed.slice(4).trim() || "neutral" : rawTrimmed;
+    const targetLang: SignLanguageMode = isPrefixedAsl ? "asl" : effectiveLang;
     const normalized = cleanKey.toLowerCase().replace(/[-_ ]/g, "_");
 
-    // Prioritaskan rekaman mocap jika tersedia untuk kata ini
-    const registeredClip = this.registeredMocapClips.get(normalized);
+    const coartKey = this.signQueue[0] || this.lookaheadNextSign;
+    warmAllDynamicManifests();
+
+    // Selalu prefetch klip kata berikutnya ke cache (baik BISINDO maupun ASL) agar 0ms saat ganti kata
+    if (coartKey) {
+      const nextUrl =
+        getDynamicManifestClipUrl(targetLang, coartKey) ||
+        (targetLang === "asl" ? getAslClipUrl(coartKey) : null);
+      if (nextUrl) {
+        void fetchDynamicMocapClip(targetLang, coartKey, targetLang === "asl" ? getAslClipUrl : undefined);
+      }
+    }
+
+    // Prioritaskan rekaman mocap jika tersedia di registry untuk bahasa aktif
+    const upperKey = cleanKey.length <= 2 ? cleanKey.toUpperCase() : "";
+    const registeredClip =
+      this.registeredMocapClips.get(`${targetLang}:${normalized}`) ||
+      (upperKey ? this.registeredMocapClips.get(`${targetLang}:${upperKey}`) : undefined) ||
+      (targetLang === "bisindo" ? this.registeredMocapClips.get(normalized) : undefined) ||
+      (targetLang === "asl" && this.registeredMocapClips.get(normalized)?.language === "asl"
+        ? this.registeredMocapClips.get(normalized)
+        : undefined);
+
     if (registeredClip) {
       this.activeDictEntry = null;
-      this.playMocapClip(registeredClip);
+      if (cleanKey !== this.activeSignKey || !this.activeMocapClip) {
+        this.playMocapClip(registeredClip, {
+          crossFadeSec: 0.16,
+          nextSign: coartKey || null,
+          loop: this.autoLoop,
+        });
+      }
+      return;
+    }
+
+    // Jika tanda yang sama sedang berjalan, perbarui lookahead co-articulation-nya saja tanpa restart
+    if (cleanKey === this.activeSignKey && this.currentPhase !== "idle" && !this.activeMocapClip) {
+      this.coartQuaternions = this.buildCoarticulationTarget(coartKey, this.activeDictEntry);
       return;
     }
 
     this.activeMocapClip = null;
-
-    if (cleanKey === this.activeSignKey && this.currentPhase !== "idle") {
-      return;
-    }
+    const fetchNonce = ++this.asyncFetchNonce;
 
     const isNeutral =
       normalized === "neutral" ||
@@ -1544,15 +1871,9 @@ export class RianSkeletalController {
       normalized === "siap" ||
       normalized === "posisi_siap";
 
-    // Snapshot pose saat ini sebagai titik awal fase preparation
-    this.fromQuaternions.clear();
-    this.bonesMap.forEach((bone, key) => {
-      const curQ = this.currentQuaternions.get(key) || bone.quaternion;
-      this.fromQuaternions.set(
-        key,
-        this.isValidQuat(curQ) ? curQ.clone() : new THREE.Quaternion()
-      );
-    });
+    // Snapshot pose saat ini sebagai titik awal fase preparation & cross-fade
+    this.captureCurrentPoseSnapshot(this.fromQuaternions);
+    this.captureCurrentPoseSnapshot(this.crossFadeFromQuats);
 
     if (isNeutral) {
       this.activeSignKey = cleanKey;
@@ -1572,18 +1893,48 @@ export class RianSkeletalController {
       return;
     }
 
-    // 1. Cari entri di Kamus Penuh BISINDO (26 huruf, 11 angka, 100+ kosakata)
-    let dictEntry = lookupBisindoEntry(cleanKey);
+    // Jika manifest BISINDO atau ASL memiliki klip mocap di /motions/{lang}/, muat di background lalu cross-fade mulus
+    void fetchDynamicMocapClip(
+      targetLang,
+      cleanKey,
+      targetLang === "asl" ? getAslClipUrl : undefined
+    ).then((clip) => {
+      if (!clip || this.asyncFetchNonce !== fetchNonce) return;
+      this.registeredMocapClips.set(`${targetLang}:${normalized}`, clip);
+      if (cleanKey.length <= 2) {
+        this.registeredMocapClips.set(`${targetLang}:${cleanKey.toUpperCase()}`, clip);
+      }
+      if (this.activeSignKey === cleanKey || this.activeSignKey === clip.signKey) {
+        this.activeDictEntry = null;
+        this.playMocapClip(clip, {
+          crossFadeSec: 0.18,
+          nextSign: this.signQueue[0] || this.lookaheadNextSign || null,
+          loop: this.autoLoop,
+        });
+      }
+    });
 
-    // 2. Jika kata OOV (tidak ada di kamus/stemmer/sinonim), pecah menjadi ejaan jari A-Z
+    // 1. Cari entri di Kamus Penuh ASL atau BISINDO sesuai bahasa aktif
+    let dictEntry =
+      targetLang === "asl"
+        ? lookupAslEntry(cleanKey) || lookupBisindoEntry(cleanKey)
+        : lookupBisindoEntry(cleanKey);
+
+    // 2. Jika kata OOV, pecah menjadi ejaan jari A-Z pada bahasa aktif
     if (!dictEntry && !SKELETAL_POSE_LIBRARY[normalized]) {
-      const oovTokens = translateTextToBisindoQueue(cleanKey);
+      const oovTokens =
+        targetLang === "asl"
+          ? translateTextToAslQueue(cleanKey)
+          : translateTextToBisindoQueue(cleanKey);
       if (oovTokens.length > 0) {
         const firstKey = oovTokens[0].key;
         if (oovTokens.length > 1) {
           this.signQueue = [...oovTokens.slice(1).map((t) => t.key), ...this.signQueue];
         }
-        dictEntry = lookupBisindoEntry(firstKey);
+        dictEntry =
+          targetLang === "asl"
+            ? lookupAslEntry(firstKey) || lookupBisindoEntry(firstKey)
+            : lookupBisindoEntry(firstKey);
         this.activeSignKey = firstKey;
       } else {
         this.activeSignKey = cleanKey;
@@ -1598,23 +1949,13 @@ export class RianSkeletalController {
       this.phraseProgress = 0;
       this.currentPhase = "prep";
 
-      // Prep: angkat lengan 82% ke signing space, pra-bentuk jari 55%
-      this.prepQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 0.82, 0.55);
+      // Prep: angkat lengan 82% ke signing space, pra-bentuk jari 58%
+      this.prepQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 0.82, 0.58);
       // Stroke: konfigurasi penuh 100%
       this.strokeQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 1.0, 1.0);
-
-      // Co-articulation: langsung transisi ke kata/huruf berikutnya tanpa menjatuhkan lengan
-      if (this.signQueue.length > 0) {
-        const nextEntry = lookupBisindoEntry(this.signQueue[0]);
-        if (nextEntry) {
-          this.coartQuaternions = this.buildDictionaryPoseQuaternions(nextEntry, 0.72, 0.45);
-        } else {
-          const nextPose = resolveSkeletalPose(this.signQueue[0]);
-          this.coartQuaternions = this.buildPoseQuaternions(nextPose, 0.68, false);
-        }
-      } else {
-        this.coartQuaternions = this.buildDictionaryPoseQuaternions(dictEntry, 0.90, 0.88);
-      }
+      // Co-articulation: transisi langsung ke kata/huruf berikutnya tanpa menjatuhkan lengan
+      const activeCoart = this.signQueue[0] || this.lookaheadNextSign;
+      this.coartQuaternions = this.buildCoarticulationTarget(activeCoart, dictEntry);
       return;
     }
 
@@ -1628,17 +1969,59 @@ export class RianSkeletalController {
 
     this.prepQuaternions = this.buildPoseQuaternions(pose, 0.78, false);
     this.strokeQuaternions = this.buildPoseQuaternions(pose, 1.0, false);
-    if (this.signQueue.length > 0) {
-      const nextPose = resolveSkeletalPose(this.signQueue[0]);
-      this.coartQuaternions = this.buildPoseQuaternions(nextPose, 0.65, false);
+    const activeCoart = this.signQueue[0] || this.lookaheadNextSign;
+    this.coartQuaternions = this.buildCoarticulationTarget(activeCoart, null, pose);
+  }
+
+  /**
+   * Menambahkan offset NMM / stroke ke akumulator frame untuk diredam halus antar frame.
+   */
+  private queueCharacterOverlay(boneKey: string, pitchX: number, yawY: number, rollZ: number): void {
+    if (!Number.isFinite(pitchX) || !Number.isFinite(yawY) || !Number.isFinite(rollZ)) return;
+    const existing = this.frameOverlayAccum.get(boneKey);
+    if (existing) {
+      existing.x += pitchX;
+      existing.y += yawY;
+      existing.z += rollZ;
     } else {
-      this.coartQuaternions = this.buildPoseQuaternions(pose, 0.86, false);
+      this.frameOverlayAccum.set(boneKey, { x: pitchX, y: yawY, z: rollZ });
     }
   }
 
   /**
+   * Meredam seluruh offset NMM & stroke ke pose akhir sehingga perubahan tanda di tengah
+   * kalimat tidak menimbulkan pop/snap mendadak pada kepala, bahu, maupun lengan.
+   */
+  private flushDampedOverlays(safeDelta: number, safeSpeed: number = 1.0): void {
+    const damp = 1 - Math.exp(-14.0 * safeSpeed * Math.max(0.001, safeDelta));
+    const allKeys = new Set<string>([
+      ...Array.from(this.frameOverlayAccum.keys()),
+      ...Array.from(this.smoothedOverlayEuler.keys()),
+    ]);
+
+    allKeys.forEach((boneKey) => {
+      const target = this.frameOverlayAccum.get(boneKey) || { x: 0, y: 0, z: 0 };
+      const cur = this.smoothedOverlayEuler.get(boneKey) || { x: 0, y: 0, z: 0 };
+      cur.x += (target.x - cur.x) * damp;
+      cur.y += (target.y - cur.y) * damp;
+      cur.z += (target.z - cur.z) * damp;
+
+      if (
+        Math.abs(cur.x) + Math.abs(cur.y) + Math.abs(cur.z) < 0.0005 &&
+        !this.frameOverlayAccum.has(boneKey)
+      ) {
+        this.smoothedOverlayEuler.delete(boneKey);
+        return;
+      }
+
+      this.smoothedOverlayEuler.set(boneKey, cur);
+      this.applyCharacterOverlay(boneKey, cur.x, cur.y, cur.z);
+    });
+  }
+
+  /**
    * Mengevaluasi NMM (Non-Manual Markers) pada Spine2, Neck, Head, LeftShoulder, RightShoulder
-   * sesuai parameter nmm entri kamus BISINDO dan fase kurva saat ini.
+   * sesuai parameter nmm entri kamus BISINDO/ASL dan fase kurva saat ini.
    */
   private applyNonManualMarkers(u: number, speed: number): void {
     const lowerSign = (this.activeSignKey || "").toLowerCase().replace(/[-_ ]/g, "_");
@@ -1654,11 +2037,10 @@ export class RianSkeletalController {
     const activeEnv = smoothstep01(u / 0.25) * (1 - smoothstep01((u - 0.85) / 0.15));
     const nmm = this.activeDictEntry?.nmm;
 
-    // A. Pergeseran bobot torso & tatapan kepala mengikuti tangan kanan dominan
     const torsoYaw = (nmm?.torsoYaw ?? -0.04) * activeEnv;
     const torsoPitch = (nmm?.torsoPitch ?? 0) * activeEnv;
-    this.applyCharacterOverlay(RIAN_BONES.SPINE2, torsoPitch, torsoYaw, 0);
-    this.applyCharacterOverlay(RIAN_BONES.NECK, torsoPitch * 0.4, torsoYaw * 0.65, 0);
+    this.queueCharacterOverlay(RIAN_BONES.SPINE2, torsoPitch, torsoYaw, 0);
+    this.queueCharacterOverlay(RIAN_BONES.NECK, torsoPitch * 0.4, torsoYaw * 0.65, 0);
 
     if (nmm) {
       if (nmm.type === "question" || nmm.type === "greeting" || (nmm.type === "neutral" && this.sentenceType === "question")) {
@@ -1667,46 +2049,72 @@ export class RianSkeletalController {
         const hy = (nmm.headYaw ?? -0.03) * qEnv;
         const hr = (nmm.headRoll ?? 0.06) * qEnv;
         const sl = (nmm.shoulderLift ?? 0.05) * qEnv;
-        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, hy, hr);
-        this.applyCharacterOverlay(RIAN_BONES.NECK, hp * 0.5, 0, hr * 0.4);
-        this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
+        this.queueCharacterOverlay(RIAN_BONES.HEAD, hp, hy, hr);
+        this.queueCharacterOverlay(RIAN_BONES.NECK, hp * 0.5, 0, hr * 0.4);
+        this.queueCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
       } else if (nmm.type === "affirmation" || nmm.type === "empathy") {
-        // Anggukan kepala tegas sinkron tepat di puncak stroke (0.28 - 0.68)
         const nodPulse = bellCurve(u, 0.28, 0.68);
         const hp = (nmm.headPitch ?? -0.12) * nodPulse;
         const hr = (nmm.headRoll ?? 0) * nodPulse;
-        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, 0, hr);
-        this.applyCharacterOverlay(RIAN_BONES.NECK, hp * 0.45, 0, 0);
-        this.applyCharacterOverlay(RIAN_BONES.SPINE2, hp * 0.2, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.HEAD, hp, 0, hr);
+        this.queueCharacterOverlay(RIAN_BONES.NECK, hp * 0.45, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.SPINE2, hp * 0.2, 0, 0);
       } else if (nmm.type === "negation") {
         const shakeEnv = bellCurve(u, 0.18, 0.72);
         const amp = Math.abs(nmm.headYaw ?? 0.15);
         const shakeAngle = Math.sin(u * Math.PI * 4.0 * Math.max(0.8, speed)) * amp * shakeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
-        this.applyCharacterOverlay(RIAN_BONES.NECK, 0, shakeAngle * 0.45, 0);
+        this.queueCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
+        this.queueCharacterOverlay(RIAN_BONES.NECK, 0, shakeAngle * 0.45, 0);
       } else if (nmm.type === "urgent" || (nmm.type === "neutral" && this.sentenceType === "urgent")) {
         const urgEnv = smoothstep01((u - 0.15) / 0.25) * (1 - smoothstep01((u - 0.85) / 0.15));
         const hp = (nmm.headPitch ?? 0.07) * urgEnv;
         const sl = (nmm.shoulderLift ?? 0.06) * urgEnv;
-        this.applyCharacterOverlay(RIAN_BONES.HEAD, hp, 0, 0);
-        this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
+        this.queueCharacterOverlay(RIAN_BONES.HEAD, hp, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, sl);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_SHOULDER, 0, 0, -sl);
       }
       return;
     }
 
-    // Fallback NMM jika tidak memakai entri kamus langsung
-    if (lowerSign.includes("halo") || lowerSign.includes("apa")) {
-      const qEnv = smoothstep01((u - 0.15) / 0.30) * (1 - smoothstep01((u - 0.85) / 0.15));
-      this.applyCharacterOverlay(RIAN_BONES.HEAD, 0.06 * qEnv, -0.04 * qEnv, 0.065 * qEnv);
-    } else if (lowerSign.includes("bisa") || lowerSign.includes("terima") || lowerSign === "ya") {
-      const nodPulse = bellCurve(u, 0.30, 0.68);
-      this.applyCharacterOverlay(RIAN_BONES.HEAD, -0.14 * nodPulse, 0, 0);
-    } else if (lowerSign.includes("tidak")) {
+    if (
+      lowerSign.includes("halo") ||
+      lowerSign.includes("hello") ||
+      lowerSign.includes("apa") ||
+      lowerSign === "bagaimana" ||
+      lowerSign === "siapa" ||
+      lowerSign === "dimana" ||
+      lowerSign === "kapan" ||
+      lowerSign === "kemana" ||
+      lowerSign === "berapa" ||
+      lowerSign === "bingung" ||
+      this.sentenceType === "question"
+    ) {
+      const qEnv = smoothstep01((u - 0.12) / 0.28) * (1 - smoothstep01((u - 0.85) / 0.15));
+      this.queueCharacterOverlay(RIAN_BONES.HEAD, 0.08 * qEnv, -0.05 * qEnv, 0.08 * qEnv);
+      this.queueCharacterOverlay(RIAN_BONES.NECK, 0.04 * qEnv, 0, 0.03 * qEnv);
+    } else if (
+      lowerSign.includes("bisa") ||
+      lowerSign.includes("terima") ||
+      lowerSign === "senang" ||
+      lowerSign === "baik" ||
+      lowerSign === "ramah" ||
+      lowerSign.includes("selamat") ||
+      lowerSign === "ya" ||
+      lowerSign === "yes"
+    ) {
+      const nodPulse = bellCurve(u, 0.26, 0.72);
+      this.queueCharacterOverlay(RIAN_BONES.HEAD, -0.13 * nodPulse, 0, 0.03 * nodPulse);
+    } else if (lowerSign === "marah" || this.sentenceType === "urgent") {
+      const urgEnv = smoothstep01((u - 0.12) / 0.25) * (1 - smoothstep01((u - 0.85) / 0.15));
+      this.queueCharacterOverlay(RIAN_BONES.HEAD, 0.09 * urgEnv, 0, 0);
+    } else if (lowerSign === "sedih") {
+      const sadEnv = smoothstep01((u - 0.12) / 0.28) * (1 - smoothstep01((u - 0.85) / 0.15));
+      this.queueCharacterOverlay(RIAN_BONES.HEAD, -0.10 * sadEnv, 0, 0.05 * sadEnv);
+    } else if (lowerSign.includes("tidak") || lowerSign === "no") {
       const shakeEnv = bellCurve(u, 0.20, 0.72);
       const shakeAngle = Math.sin(u * Math.PI * 4.0 * Math.max(0.8, speed)) * 0.15 * shakeEnv;
-      this.applyCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
+      this.queueCharacterOverlay(RIAN_BONES.HEAD, 0, shakeAngle, 0);
     }
   }
 
@@ -1730,100 +2138,98 @@ export class RianSkeletalController {
     switch (movement.pattern) {
       case "WAVE_LATERAL": {
         const wave = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wave);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wave * 0.28, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wave);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wave * 0.28, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_HAND, 0, 0, -wave);
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -wave * 0.28, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_HAND, 0, 0, -wave);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -wave * 0.28, 0);
         }
         break;
       }
       case "PUSH_FORWARD": {
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_ARM, -amp * 0.55 * eased, 0, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.85 * eased, 0, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, amp * 0.45 * eased, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_ARM, -amp * 0.55 * eased, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.85 * eased, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, amp * 0.45 * eased, 0, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_ARM, -amp * 0.55 * eased, 0, 0);
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.85 * eased, 0, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_ARM, -amp * 0.55 * eased, 0, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.85 * eased, 0, 0);
         }
         break;
       }
       case "PULL_INWARD": {
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, -amp * 0.75 * eased, amp * 0.35 * eased, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, -amp * 0.75 * eased, amp * 0.35 * eased, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -amp * 0.75 * eased, -amp * 0.35 * eased, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -amp * 0.75 * eased, -amp * 0.35 * eased, 0);
         }
         break;
       }
       case "VERTICAL_PUMP": {
         const pump = Math.sin(strokePhase * Math.PI * cycles) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, pump, 0, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, pump * 0.4, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, pump, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, pump * 0.4, 0, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, pump, 0, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, pump, 0, 0);
         }
         break;
       }
       case "DOUBLE_TAP": {
         const tap = Math.abs(Math.sin(strokePhase * Math.PI * cycles)) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, tap, tap * 0.35, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, tap * 0.5, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, tap, tap * 0.35, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, tap * 0.5, 0, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, tap * 0.4, -tap * 0.25, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, tap * 0.4, -tap * 0.25, 0);
         }
         break;
       }
       case "SHAKE_NEGATE": {
         const wag = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wag * 0.6, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wag);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, wag * 0.6, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, 0, wag);
         break;
       }
       case "CIRCLE_SWEEP": {
         const angle = strokePhase * Math.PI * 2 * cycles;
         const sx = Math.cos(angle) * amp * strokeEnv;
         const sy = Math.sin(angle) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, sy * 0.65, sx * 0.75, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, sy * 0.65, sx * 0.75, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, sy * 0.65, -sx * 0.75, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, sy * 0.65, -sx * 0.75, 0);
         }
         break;
       }
       case "ALTERNATE_MARCH": {
         const alt = Math.sin(strokePhase * Math.PI * 2 * cycles) * amp * strokeEnv;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, alt, 0, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, alt, 0, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -alt, 0, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, -alt, 0, 0);
         }
         break;
       }
       case "URGENT_SPREAD": {
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_ARM, 0, -amp * 0.75 * eased, -amp * 0.45 * eased);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.4 * eased, -amp * 0.45 * eased, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_ARM, 0, -amp * 0.75 * eased, -amp * 0.45 * eased);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, amp * 0.4 * eased, -amp * 0.45 * eased, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_ARM, 0, amp * 0.75 * eased, amp * 0.45 * eased);
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.4 * eased, amp * 0.45 * eased, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_ARM, 0, amp * 0.75 * eased, amp * 0.45 * eased);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, amp * 0.4 * eased, amp * 0.45 * eased, 0);
         }
         break;
       }
       case "POINT_SCAN": {
         const scan = (eased - 0.5) * 2 * amp;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, scan, 0);
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, scan * 0.35, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, 0, scan, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_HAND, 0, scan * 0.35, 0);
         if (twoHanded) {
-          this.applyCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -scan * 0.4, 0);
+          this.queueCharacterOverlay(RIAN_BONES.LEFT_FOREARM, 0, -scan * 0.4, 0);
         }
         break;
       }
       case "CURVE_ARC_J": {
-        // Menggambar lengkungan J (turun lalu melengkung ke dalam)
         const down = Math.sin(strokePhase * Math.PI) * amp;
         const hook = eased * amp * 0.8;
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, down, hook, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, down, hook, 0);
         break;
       }
       case "CURVE_ARC_Z": {
-        // Menggambar zigzag Z (kanan -> diagonal kiri-bawah -> kanan)
         let zx = 0;
         let zy = 0;
         if (strokePhase < 0.33) {
@@ -1838,36 +2244,217 @@ export class RianSkeletalController {
           zx = (-0.5 + p) * amp;
           zy = amp * 0.35;
         }
-        this.applyCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, zy, zx, 0);
+        this.queueCharacterOverlay(RIAN_BONES.RIGHT_FOREARM, zy, zx, 0);
         break;
       }
     }
   }
 
   /**
-   * Memutar satu frame dari klip rekaman mocap JSON ke targetQuaternions.
+   * Mengestimasi curl 21 titik jari MediaPipe Hands (struktur MocapHandLandmarks maupun array datar)
+   * untuk fallback rekaman landmark mentah.
+   */
+  private applyHandLandmarksCurl(
+    handData: MocapHandLandmarks | MocapLandmarkPoint[] | undefined,
+    side: "Right" | "Left"
+  ): void {
+    if (!handData) return;
+    const isRight = side === "Right";
+    const pfx = isRight ? "RightHand" : "LeftHand";
+
+    const wrist = Array.isArray(handData) ? handData[0] : handData.wrist;
+    if (!wrist) return;
+
+    const extractChain = (
+      name: "Index" | "Middle" | "Ring" | "Pinky",
+      indices: [number, number, number],
+      propKey: "index" | "middle" | "ring" | "pinky"
+    ): { mcp: MocapLandmarkPoint; pip: MocapLandmarkPoint; tip: MocapLandmarkPoint } | null => {
+      if (Array.isArray(handData)) {
+        if (handData.length < 21) return null;
+        return { mcp: handData[indices[0]], pip: handData[indices[1]], tip: handData[indices[2]] };
+      }
+      const arr = handData[propKey];
+      if (!arr || arr.length === 0) return null;
+      const mcp = arr[0];
+      const pip = arr[Math.min(1, arr.length - 1)];
+      const tip = arr[arr.length - 1];
+      return { mcp, pip, tip };
+    };
+
+    const specs: Array<{
+      name: "Index" | "Middle" | "Ring" | "Pinky";
+      indices: [number, number, number];
+      propKey: "index" | "middle" | "ring" | "pinky";
+    }> = [
+      { name: "Index", indices: [5, 6, 8], propKey: "index" },
+      { name: "Middle", indices: [9, 10, 12], propKey: "middle" },
+      { name: "Ring", indices: [13, 14, 16], propKey: "ring" },
+      { name: "Pinky", indices: [17, 18, 20], propKey: "pinky" },
+    ];
+
+    specs.forEach(({ name, indices, propKey }) => {
+      const chain = extractChain(name, indices, propKey);
+      if (!chain) return;
+
+      const palmLen = Math.hypot(chain.mcp.x - wrist.x, chain.mcp.y - wrist.y) + 1e-4;
+      const tipDist = Math.hypot(chain.tip.x - wrist.x, chain.tip.y - wrist.y);
+      const pipDist = Math.hypot(chain.pip.x - wrist.x, chain.pip.y - wrist.y);
+      const ratio = tipDist / palmLen;
+      const curlAmt = Math.max(0, Math.min(1, (1.92 - ratio) / 1.05));
+      const midAmt = Math.max(0, Math.min(1, (1.58 - pipDist / palmLen) / 0.72));
+      const ax1 = -curlAmt * 1.48;
+      const ax2 = -Math.max(curlAmt, midAmt) * 1.42;
+      const ax3 = -curlAmt * 1.05;
+
+      const setFinger = (boneKey: string, ax: number) => {
+        const restQ = this.restQuaternions.get(boneKey);
+        if (!restQ) return;
+        const curlX = isRight ? -ax : ax;
+        this.tmpEuler.set(curlX, 0, 0, "XYZ");
+        this.tmpQuatA.setFromEuler(this.tmpEuler);
+        this.targetQuaternions.set(boneKey, restQ.clone().multiply(this.tmpQuatA));
+      };
+      setFinger(`${pfx}${name}1`, ax1);
+      setFinger(`${pfx}${name}2`, ax2);
+      setFinger(`${pfx}${name}3`, ax3);
+    });
+  }
+
+  /**
+   * Memutar satu frame dari klip rekaman mocap JSON (format compact CC0 `quats`,
+   * Kalidokit `charBones`/`fingerBones`, atau landmark) ke targetQuaternions
+   * dengan shortest-arc SLERP + cross-fade halus + co-articulation lookahead.
    */
   private evaluateMocapClipFrame(clampedDelta: number, speed: number): void {
     const clip = this.activeMocapClip;
-    if (!clip || clip.frames.length === 0) return;
+    if (!clip) return;
 
+    this.mocapElapsed += clampedDelta * speed;
+    this.crossFadeElapsed = Math.min(this.crossFadeDuration, this.crossFadeElapsed + clampedDelta);
+
+    const isLooping = this.autoLoop || Boolean(clip.loop);
+    const hasQuatTracks = Boolean(clip.quats && Object.keys(clip.quats).length > 0);
+    const coartKey = this.signQueue[0] || this.lookaheadNextSign;
+
+    // A. Jalur Fast Compact CC0 Quaternions (StudioGalt Retargeted Clips)
+    if (hasQuatTracks && clip.quats) {
+      const entries = Object.entries(clip.quats);
+      const trackLen = clip.frameCount || Math.floor((entries[0]?.[1]?.length || 0) / 4);
+      if (trackLen <= 0) return;
+
+      const fps = clip.fps || 24;
+      const totalDuration = clip.duration ?? Math.max(0.25, (trackLen - 1) / fps);
+
+      let finishedOnce = false;
+      if (totalDuration > 0) {
+        if (isLooping && this.signQueue.length === 0) {
+          this.mocapElapsed = this.mocapElapsed % totalDuration;
+        } else if (this.mocapElapsed >= totalDuration) {
+          this.mocapElapsed = totalDuration;
+          finishedOnce = true;
+        }
+      }
+
+      const normTime = totalDuration > 0 ? Math.max(0, Math.min(1, this.mocapElapsed / totalDuration)) : 0;
+      const fFloat = normTime * Math.max(0, trackLen - 1);
+      const i0 = Math.min(trackLen - 1, Math.floor(fFloat));
+      const i1 = Math.min(trackLen - 1, i0 + 1);
+      const rawAlpha = fFloat - i0;
+      const alpha = smoothstep01(rawAlpha);
+
+      // Kembalikan tulang di luar daftar track mocap (mis. Hips/kaki) ke pose istirahat stabil
+      this.restQuaternions.forEach((restQ, k) => {
+        if (!clip.quats![k] && this.isValidQuat(restQ)) {
+          this.targetQuaternions.set(k, restQ.clone());
+        }
+      });
+
+      entries.forEach(([rawName, arr]) => {
+        if (!arr || arr.length < (i0 + 1) * 4) return;
+        const targetKey = this.bonesMap.has(rawName)
+          ? rawName
+          : (() => {
+              const b = resolveBoneByAlias(rawName, Array.from(this.bonesMap.values()));
+              return b ? this.primaryKeyByBone.get(b) || b.name : rawName;
+            })();
+        if (!this.bonesMap.has(targetKey)) return;
+
+        const o0 = i0 * 4;
+        const o1 = Math.min(Math.max(0, Math.floor(arr.length / 4) - 1), i1) * 4;
+        this.tmpQuatA.set(arr[o0], arr[o0 + 1], arr[o0 + 2], arr[o0 + 3]).normalize();
+        this.tmpQuatB.set(arr[o1], arr[o1 + 1], arr[o1 + 2], arr[o1 + 3]).normalize();
+
+        if (this.tmpQuatA.dot(this.tmpQuatB) < 0) {
+          this.tmpQuatB.set(-this.tmpQuatB.x, -this.tmpQuatB.y, -this.tmpQuatB.z, -this.tmpQuatB.w);
+        }
+        const outQ = this.tmpQuatA.clone().slerp(this.tmpQuatB, alpha);
+        if (this.isValidQuat(outQ)) {
+          this.targetQuaternions.set(targetKey, outQ);
+        }
+      });
+
+      // Transisi antrean internal & co-articulation lembut di 15% akhir klip menuju kata berikutnya
+      if (coartKey && normTime >= 0.85) {
+        this.currentPhase = "coarticulation";
+        const coartMix = smoothstep01((normTime - 0.85) / 0.15) * 0.35;
+        this.coartQuaternions.forEach((cq, key) => {
+          const curTarget = this.targetQuaternions.get(key);
+          if (curTarget && this.isValidQuat(cq)) {
+            if (curTarget.dot(cq) < 0) {
+              this.tmpQuatB.set(-cq.x, -cq.y, -cq.z, -cq.w);
+              curTarget.slerp(this.tmpQuatB, coartMix);
+            } else {
+              curTarget.slerp(cq, coartMix);
+            }
+          }
+        });
+      } else {
+        this.currentPhase = "stroke";
+      }
+
+      // Cross-fade mulus di awal masuk mocap clip sehingga tidak ada snap sama sekali
+      if (this.crossFadeDuration > 0.001 && this.crossFadeElapsed < this.crossFadeDuration) {
+        const cfAlpha = smoothstep01(this.crossFadeElapsed / this.crossFadeDuration);
+        this.crossFadeFromQuats.forEach((fromQ, key) => {
+          const destQ = this.targetQuaternions.get(key);
+          if (destQ && this.isValidQuat(fromQ) && this.isValidQuat(destQ)) {
+            this.tmpQuatC.copy(fromQ);
+            if (this.tmpQuatC.dot(destQ) < 0) {
+              this.tmpQuatC.set(-fromQ.x, -fromQ.y, -fromQ.z, -fromQ.w);
+            }
+            this.targetQuaternions.set(key, this.tmpQuatC.slerp(destQ, cfAlpha).clone());
+          }
+        });
+      }
+
+      if (finishedOnce && this.signQueue.length > 0) {
+        const nextSign = this.signQueue.shift()!;
+        this.setTargetSign(nextSign, { nextSign: this.signQueue[0] || this.lookaheadNextSign || null, loop: false });
+      }
+      return;
+    }
+
+    // B. Jalur Multi-Keyframe (LiveMocapRecorder Kalidokit / Custom Bone Frames)
     const frames = clip.frames;
+    if (!frames || frames.length === 0) return;
+
     const totalDuration =
       clip.duration ??
       (frames[frames.length - 1].time > 0
         ? frames[frames.length - 1].time
         : frames.length / (clip.fps || 30));
 
-    this.mocapElapsed += clampedDelta * speed;
+    let finishedOnce = false;
     if (totalDuration > 0) {
-      if (clip.loop) {
+      if (isLooping && this.signQueue.length === 0) {
         this.mocapElapsed = this.mocapElapsed % totalDuration;
-      } else {
-        this.mocapElapsed = Math.min(this.mocapElapsed, totalDuration);
+      } else if (this.mocapElapsed >= totalDuration) {
+        this.mocapElapsed = totalDuration;
+        finishedOnce = true;
       }
     }
 
-    // Cari keyframe terdekat / interpolasi linear antar frame
     let frameA = frames[0];
     let frameB = frames[frames.length - 1];
     for (let i = 0; i < frames.length - 1; i++) {
@@ -1882,9 +2469,9 @@ export class RianSkeletalController {
     const alpha =
       frameA === frameB
         ? 0
-        : Math.max(0, Math.min(1, (this.mocapElapsed - frameA.time) / span));
+        : smoothstep01(Math.max(0, Math.min(1, (this.mocapElapsed - frameA.time) / span)));
 
-    // 1. Jika klip berisi rotasi tulang langsung (quaternion 4-tuple atau euler 3-tuple)
+    // 1. Rotasi tulang langsung (quaternion 4-tuple atau euler 3-tuple)
     if (frameA.bones) {
       Object.entries(frameA.bones).forEach(([rawName, valA]) => {
         const bone = this.bonesMap.get(rawName) || resolveBoneByAlias(rawName, Array.from(this.bonesMap.values()));
@@ -1911,6 +2498,7 @@ export class RianSkeletalController {
               new THREE.Quaternion().setFromEuler(new THREE.Euler(valB[0], valB[1], valB[2], "XYZ"))
             );
           }
+          if (qA.dot(qB) < 0) qB.set(-qB.x, -qB.y, -qB.z, -qB.w);
           qA.slerp(qB, alpha);
         }
 
@@ -1918,8 +2506,42 @@ export class RianSkeletalController {
       });
     }
 
-    // 2. Jika klip berisi landmark MediaPipe Holistic (MocapFrameData dari LiveMocapRecorder)
-    if (frameA.landmarks?.pose) {
+    // 2. Output solver Kalidokit Character-Space (charBones & fingerBones)
+    if (frameA.charBones) {
+      Object.entries(frameA.charBones).forEach(([boneKey, anglesA]) => {
+        const restQ = this.restQuaternions.get(boneKey);
+        if (!restQ || !this.isValidQuat(restQ)) return;
+        const anglesB = frameB.charBones?.[boneKey] || anglesA;
+        const ax = anglesA[0] + (anglesB[0] - anglesA[0]) * alpha;
+        const ay = anglesA[1] + (anglesB[1] - anglesA[1]) * alpha;
+        const az = anglesA[2] + (anglesB[2] - anglesA[2]) * alpha;
+        this.tmpEuler.set(ax, ay, az, "YXZ");
+        const localDelta = this.computeCharacterDeltaLocal(boneKey, this.tmpEuler);
+        const outQ = restQ.clone().multiply(localDelta);
+        if (this.isValidQuat(outQ)) {
+          this.targetQuaternions.set(boneKey, outQ);
+        }
+      });
+    }
+
+    if (frameA.fingerBones) {
+      Object.entries(frameA.fingerBones).forEach(([boneKey, anglesA]) => {
+        const restQ = this.restQuaternions.get(boneKey);
+        if (!restQ || !this.isValidQuat(restQ)) return;
+        const anglesB = frameB.fingerBones?.[boneKey] || anglesA;
+        const isRight = boneKey.startsWith("RightHand");
+        const ax = anglesA[0] + (anglesB[0] - anglesA[0]) * alpha;
+        const ay = anglesA[1] + (anglesB[1] - anglesA[1]) * alpha;
+        const az = anglesA[2] + (anglesB[2] - anglesA[2]) * alpha;
+        const curlX = isRight ? -ax : ax;
+        this.tmpEuler.set(curlX, ay, az, "XYZ");
+        this.tmpQuatA.setFromEuler(this.tmpEuler);
+        this.targetQuaternions.set(boneKey, restQ.clone().multiply(this.tmpQuatA));
+      });
+    }
+
+    // 3. Fallback Landmark MediaPipe Holistic (bila charBones/fingerBones belum direkam)
+    if (!frameA.charBones && frameA.landmarks?.pose) {
       const p = frameA.landmarks.pose;
       const rDx = p.rightElbow.x - p.rightShoulder.x;
       const rDy = p.rightElbow.y - p.rightShoulder.y;
@@ -1934,38 +2556,436 @@ export class RianSkeletalController {
       const rArmRest = this.restQuaternions.get(RIAN_BONES.RIGHT_ARM);
       const lArmRest = this.restQuaternions.get(RIAN_BONES.LEFT_ARM);
       if (rArmRest) {
-        const dQ = this.computeCharacterDeltaLocal(
-          RIAN_BONES.RIGHT_ARM,
-          new THREE.Euler(rPitch, rYaw, 0, "YXZ")
-        );
+        const dQ = this.computeCharacterDeltaLocal(RIAN_BONES.RIGHT_ARM, new THREE.Euler(rPitch, rYaw, 0, "YXZ"));
         this.targetQuaternions.set(RIAN_BONES.RIGHT_ARM, rArmRest.clone().multiply(dQ));
       }
       if (lArmRest) {
-        const dQ = this.computeCharacterDeltaLocal(
-          RIAN_BONES.LEFT_ARM,
-          new THREE.Euler(lPitch, lYaw, 0, "YXZ")
-        );
+        const dQ = this.computeCharacterDeltaLocal(RIAN_BONES.LEFT_ARM, new THREE.Euler(lPitch, lYaw, 0, "YXZ"));
         this.targetQuaternions.set(RIAN_BONES.LEFT_ARM, lArmRest.clone().multiply(dQ));
       }
 
-      // Retarget fleksi pergelangan tangan dari siku->pergelangan
       const rwDy = p.rightWrist.y - p.rightElbow.y;
       const lwDy = p.leftWrist.y - p.leftElbow.y;
       const rForeRest = this.restQuaternions.get(RIAN_BONES.RIGHT_FOREARM);
       const lForeRest = this.restQuaternions.get(RIAN_BONES.LEFT_FOREARM);
       if (rForeRest) {
-        const dQ = this.computeCharacterDeltaLocal(
-          RIAN_BONES.RIGHT_FOREARM,
-          new THREE.Euler(Math.max(-1.8, Math.min(0.2, (rwDy - 0.05) * 3.5)), 0, 0, "YXZ")
-        );
+        const dQ = this.computeCharacterDeltaLocal(RIAN_BONES.RIGHT_FOREARM, new THREE.Euler(Math.max(-1.8, Math.min(0.2, (rwDy - 0.05) * 3.5)), 0, 0, "YXZ"));
         this.targetQuaternions.set(RIAN_BONES.RIGHT_FOREARM, rForeRest.clone().multiply(dQ));
       }
       if (lForeRest) {
-        const dQ = this.computeCharacterDeltaLocal(
-          RIAN_BONES.LEFT_FOREARM,
-          new THREE.Euler(Math.max(-1.8, Math.min(0.2, (lwDy - 0.05) * 3.5)), 0, 0, "YXZ")
-        );
+        const dQ = this.computeCharacterDeltaLocal(RIAN_BONES.LEFT_FOREARM, new THREE.Euler(Math.max(-1.8, Math.min(0.2, (lwDy - 0.05) * 3.5)), 0, 0, "YXZ"));
         this.targetQuaternions.set(RIAN_BONES.LEFT_FOREARM, lForeRest.clone().multiply(dQ));
+      }
+    }
+
+    if (!frameA.fingerBones && frameA.landmarks) {
+      this.applyHandLandmarksCurl(frameA.landmarks.rightHand, "Right");
+      this.applyHandLandmarksCurl(frameA.landmarks.leftHand, "Left");
+    }
+
+    // Cross-fade mulus di awal masuk klip
+    if (this.crossFadeDuration > 0.001 && this.crossFadeElapsed < this.crossFadeDuration) {
+      const cfAlpha = smoothstep01(this.crossFadeElapsed / this.crossFadeDuration);
+      this.crossFadeFromQuats.forEach((fromQ, key) => {
+        const destQ = this.targetQuaternions.get(key);
+        if (destQ && this.isValidQuat(fromQ) && this.isValidQuat(destQ)) {
+          this.tmpQuatC.copy(fromQ);
+          if (this.tmpQuatC.dot(destQ) < 0) {
+            this.tmpQuatC.set(-fromQ.x, -fromQ.y, -fromQ.z, -fromQ.w);
+          }
+          this.targetQuaternions.set(key, this.tmpQuatC.slerp(destQ, cfAlpha).clone());
+        }
+      });
+    }
+
+    if (finishedOnce && this.signQueue.length > 0) {
+      const nextSign = this.signQueue.shift()!;
+      this.setTargetSign(nextSign, { nextSign: this.signQueue[0] || this.lookaheadNextSign || null, loop: false });
+    }
+  }
+
+  /**
+   * Mengevaluasi satu slot timeline kalimat (klip mocap CC0, kamus parametrik, atau pose legacy)
+   * ke `outMap` tanpa mutasi state global sehingga dapat dicampur langsung antar kata.
+   */
+  private sampleTimelineSlotPose(
+    slot: InternalTimelineSlot,
+    localU: number,
+    outMap: Map<string, THREE.Quaternion>
+  ): BisindoSignEntry | null {
+    outMap.clear();
+    const cleanKey = slot.poseKey || "neutral";
+    const normalized = cleanKey.toLowerCase().replace(/[-_ ]/g, "_");
+    const isNeutral =
+      normalized === "neutral" ||
+      normalized === "idle" ||
+      normalized === "pause" ||
+      normalized === "istirahat";
+
+    if (isNeutral) {
+      const neutralQ = this.buildPoseQuaternions(SKELETAL_POSE_LIBRARY.neutral, 1.0, true);
+      neutralQ.forEach((q, k) => outMap.set(k, q));
+      return null;
+    }
+
+    // 1. Cek klip mocap BISINDO / ASL yang terdaftar di memori
+    const upperKey = cleanKey.length <= 2 ? cleanKey.toUpperCase() : "";
+    const clip =
+      this.registeredMocapClips.get(`${this.signLanguage}:${normalized}`) ||
+      (upperKey ? this.registeredMocapClips.get(`${this.signLanguage}:${upperKey}`) : undefined) ||
+      (this.signLanguage === "bisindo" ? this.registeredMocapClips.get(normalized) : undefined) ||
+      (this.signLanguage === "asl" && this.registeredMocapClips.get(normalized)?.language === "asl"
+        ? this.registeredMocapClips.get(normalized)
+        : undefined);
+
+    if (clip && clip.quats && Object.keys(clip.quats).length > 0) {
+      const entries = Object.entries(clip.quats);
+      const trackLen = clip.frameCount || Math.floor((entries[0]?.[1]?.length || 0) / 4);
+      if (trackLen > 0) {
+        const fFloat = Math.max(0, Math.min(1, localU)) * Math.max(0, trackLen - 1);
+        const i0 = Math.min(trackLen - 1, Math.floor(fFloat));
+        const i1 = Math.min(trackLen - 1, i0 + 1);
+        const alpha = smoothstep01(fFloat - i0);
+
+        this.restQuaternions.forEach((restQ, k) => {
+          if (!clip.quats![k] && this.isValidQuat(restQ)) {
+            outMap.set(k, restQ.clone());
+          }
+        });
+
+        entries.forEach(([rawName, arr]) => {
+          if (!arr || arr.length < (i0 + 1) * 4) return;
+          const targetKey = this.bonesMap.has(rawName)
+            ? rawName
+            : (() => {
+                const b = resolveBoneByAlias(rawName, Array.from(this.bonesMap.values()));
+                return b ? this.primaryKeyByBone.get(b) || b.name : rawName;
+              })();
+          if (!this.bonesMap.has(targetKey)) return;
+
+          const o0 = i0 * 4;
+          const o1 = Math.min(Math.max(0, Math.floor(arr.length / 4) - 1), i1) * 4;
+          this.tmpQuatA.set(arr[o0], arr[o0 + 1], arr[o0 + 2], arr[o0 + 3]).normalize();
+          this.tmpQuatB.set(arr[o1], arr[o1 + 1], arr[o1 + 2], arr[o1 + 3]).normalize();
+          if (this.tmpQuatA.dot(this.tmpQuatB) < 0) {
+            this.tmpQuatB.set(-this.tmpQuatB.x, -this.tmpQuatB.y, -this.tmpQuatB.z, -this.tmpQuatB.w);
+          }
+          outMap.set(targetKey, this.tmpQuatA.clone().slerp(this.tmpQuatB, alpha));
+        });
+        return this.signLanguage === "asl" ? lookupAslEntry(cleanKey) : lookupBisindoEntry(cleanKey);
+      }
+    }
+
+    // 2. Fallback parametrik kamus ASL / BISINDO dengan fase prep -> stroke -> hold mulus
+    const dictEntry =
+      this.signLanguage === "asl"
+        ? lookupAslEntry(cleanKey) || lookupBisindoEntry(cleanKey)
+        : lookupBisindoEntry(cleanKey);
+
+    if (dictEntry) {
+      const armEase = localU < 0.22 ? 0.84 + 0.16 * smoothstep01(localU / 0.22) : 1.0;
+      const fingerEase = localU < 0.22 ? 0.62 + 0.38 * smoothstep01(localU / 0.22) : 1.0;
+      const qMap = this.buildDictionaryPoseQuaternions(dictEntry, armEase, fingerEase);
+      qMap.forEach((q, k) => outMap.set(k, q));
+      return dictEntry;
+    }
+
+    // 3. Fallback legacy
+    const pose = resolveSkeletalPose(cleanKey);
+    const legacyQ = this.buildPoseQuaternions(pose, 1.0, false);
+    legacyQ.forEach((q, k) => outMap.set(k, q));
+    return null;
+  }
+
+  /**
+   * Mengevaluasi kalimat lengkap dalam satu timeline berkelanjutan di 60 FPS WebGL.
+   */
+  private evaluateSentenceTimeline(safeDelta: number, safeSpeed: number): number {
+    if (this.sentenceTimeline.length === 0) return 0;
+
+    this.sentenceElapsedSec += safeDelta * safeSpeed;
+    this.crossFadeElapsed = Math.min(this.crossFadeDuration, this.crossFadeElapsed + safeDelta * safeSpeed);
+
+    const t = Math.min(this.sentenceElapsedSec, this.sentenceTotalDurationSec);
+
+    // Cari slot utama saat ini
+    let curIdx = 0;
+    for (let i = 0; i < this.sentenceTimeline.length; i++) {
+      if (t >= this.sentenceTimeline[i].startSec) {
+        curIdx = i;
+      } else {
+        break;
+      }
+    }
+
+    const curSlot = this.sentenceTimeline[curIdx];
+    const nextSlot = curIdx + 1 < this.sentenceTimeline.length ? this.sentenceTimeline[curIdx + 1] : null;
+
+    if (curIdx !== this.sentenceLastReportedIdx) {
+      this.sentenceLastReportedIdx = curIdx;
+      this.onTimelineStep?.(curIdx);
+    }
+
+    const curSpan = Math.max(0.05, curSlot.endSec - curSlot.startSec);
+    const uCur = Math.max(0, Math.min(1, (t - curSlot.startSec) / curSpan));
+
+    const curEntry = this.sampleTimelineSlotPose(curSlot, uCur, this.scratchQuatMapA);
+    this.activeSignKey = curSlot.poseKey;
+    this.activeDictEntry = curEntry;
+
+    // Jika memasuki jendela overlap ke slot berikutnya, blend kedua pose dengan quintic SLERP
+    if (nextSlot && t >= nextSlot.startSec && curSlot.crossFadeSec > 0.005) {
+      const blendT = smoothstep01(Math.max(0, Math.min(1, (t - nextSlot.startSec) / curSlot.crossFadeSec)));
+      const nextSpan = Math.max(0.05, nextSlot.endSec - nextSlot.startSec);
+      const uNext = Math.max(0, Math.min(1, (t - nextSlot.startSec) / nextSpan));
+      this.sampleTimelineSlotPose(nextSlot, uNext, this.scratchQuatMapB);
+
+      this.bonesMap.forEach((_b, key) => {
+        const qA = this.scratchQuatMapA.get(key) || this.restQuaternions.get(key);
+        const qB = this.scratchQuatMapB.get(key) || this.restQuaternions.get(key);
+        if (this.isValidQuat(qA) && this.isValidQuat(qB)) {
+          this.tmpQuatC.copy(qB);
+          if (qA.dot(this.tmpQuatC) < 0) {
+            this.tmpQuatC.set(-qB.x, -qB.y, -qB.z, -qB.w);
+          }
+          this.targetQuaternions.set(key, qA.clone().slerp(this.tmpQuatC, blendT));
+        }
+      });
+      this.currentPhase = "coarticulation";
+    } else {
+      this.scratchQuatMapA.forEach((q, key) => {
+        if (this.isValidQuat(q)) this.targetQuaternions.set(key, q);
+      });
+      this.currentPhase = curSlot.poseKey === "neutral" ? "idle" : "stroke";
+    }
+
+    // Cross-fade mulus di awal masuk kalimat dari pose sebelumnya
+    if (this.crossFadeDuration > 0.001 && this.crossFadeElapsed < this.crossFadeDuration) {
+      const cfAlpha = smoothstep01(this.crossFadeElapsed / this.crossFadeDuration);
+      this.crossFadeFromQuats.forEach((fromQ, key) => {
+        const destQ = this.targetQuaternions.get(key);
+        if (destQ && this.isValidQuat(fromQ) && this.isValidQuat(destQ)) {
+          this.tmpQuatC.copy(fromQ);
+          if (this.tmpQuatC.dot(destQ) < 0) {
+            this.tmpQuatC.set(-fromQ.x, -fromQ.y, -fromQ.z, -fromQ.w);
+          }
+          this.targetQuaternions.set(key, this.tmpQuatC.slerp(destQ, cfAlpha).clone());
+        }
+      });
+    }
+
+    if (this.sentenceElapsedSec >= this.sentenceTotalDurationSec && !this.sentenceFinishedTriggered) {
+      this.sentenceFinishedTriggered = true;
+      this.sentenceTimeline = [];
+      this.activeSignKey = "neutral";
+      this.activeDictEntry = null;
+      this.currentPhase = "idle";
+      this.onTimelineComplete?.();
+    }
+
+    return uCur;
+  }
+
+  /**
+   * Memperbarui seluruh 8 ekspresi wajah 3D (kedipan alami, alis, senyum, artikulasi mulut)
+   * sesuai tipe kalimat, emosi kosakata, dan sinkronisasi fase gerak isyarat.
+   */
+  private updateFacialExpressions(
+    safeDelta: number,
+    safeClock: number,
+    isAnimating: boolean,
+    activeU: number
+  ): void {
+    if (this.morphMeshes.length === 0) return;
+
+    // 1. Auto Eye-Blink alami (~setiap 2.2 - 3.6 detik, durasi 160ms, menutup kelopak penuh)
+    if (this.blinkPhase < 0 && safeClock >= this.nextBlinkClock) {
+      this.blinkPhase = 0;
+    }
+    let blinkTarget = 0;
+    if (this.blinkPhase >= 0) {
+      this.blinkPhase += safeDelta / 0.16;
+      if (this.blinkPhase >= 1.0) {
+        this.blinkPhase = -1;
+        this.nextBlinkClock = safeClock + 2.2 + ((safeClock * 1.73) % 1.4);
+      } else {
+        const w = Math.sin(this.blinkPhase * Math.PI);
+        blinkTarget = w * w;
+      }
+    }
+
+    // 2. Ekspresi emosional & gramatikal Non-Manual Markers (NMM) kontras tinggi
+    const lowerSign = (this.activeSignKey || "neutral").toLowerCase().replace(/[-_ ]/g, "_");
+    const isNeutral =
+      lowerSign === "neutral" ||
+      lowerSign === "idle" ||
+      lowerSign === "pause" ||
+      lowerSign === "istirahat";
+
+    // Pose idle tenang agar transisi ke ekspresi emosi saat berisyarat terlihat jelas kontrasnya
+    let smileTarget = 0.04;
+    let browUpTarget = 0.0;
+    let browFurrowTarget = 0.0;
+    let eyeWideTarget = 0.0;
+    let mouthOpenTarget = 0.0;
+    let mouthRoundTarget = 0.0;
+    let frownTarget = 0.0;
+
+    if (!isNeutral) {
+      const nmmType = this.activeDictEntry?.nmm?.type || "neutral";
+      const intensity = isAnimating ? 1.0 : 0.7;
+
+      const isQuestion =
+        nmmType === "question" ||
+        this.sentenceType === "question" ||
+        lowerSign === "where" ||
+        lowerSign === "which" ||
+        lowerSign === "ask" ||
+        lowerSign === "ask_you" ||
+        lowerSign === "apa" ||
+        lowerSign === "apa_kabar" ||
+        lowerSign === "bagaimana" ||
+        lowerSign === "siapa" ||
+        lowerSign === "dimana" ||
+        lowerSign === "kapan" ||
+        lowerSign === "kemana" ||
+        lowerSign === "berapa" ||
+        lowerSign === "bingung";
+
+      const isUrgentOrAnger =
+        nmmType === "urgent" ||
+        this.sentenceType === "urgent" ||
+        lowerSign === "emergency" ||
+        lowerSign === "alert" ||
+        lowerSign === "stop" ||
+        lowerSign === "darurat" ||
+        lowerSign === "marah" ||
+        lowerSign === "bahaya";
+
+      const isNegation =
+        nmmType === "negation" ||
+        lowerSign === "no" ||
+        lowerSign === "tidak" ||
+        lowerSign === "bukan" ||
+        lowerSign === "bad";
+
+      const isSadOrEmpathy =
+        nmmType === "empathy" ||
+        lowerSign === "sedih" ||
+        lowerSign === "maaf" ||
+        lowerSign === "sorry" ||
+        lowerSign === "help" ||
+        lowerSign === "tolong" ||
+        lowerSign === "assist" ||
+        lowerSign === "caregiver" ||
+        lowerSign === "disability";
+
+      const isHappyGreeting =
+        nmmType === "greeting" ||
+        nmmType === "affirmation" ||
+        lowerSign === "hello" ||
+        lowerSign === "halo" ||
+        lowerSign === "thank_you" ||
+        lowerSign === "terima_kasih" ||
+        lowerSign === "selamat_pagi" ||
+        lowerSign === "selamat_siang" ||
+        lowerSign === "selamat_sore" ||
+        lowerSign === "selamat_malam" ||
+        lowerSign === "senang" ||
+        lowerSign === "ramah" ||
+        lowerSign === "baik" ||
+        lowerSign === "sabar" ||
+        lowerSign === "beloved" ||
+        lowerSign === "i_love_you" ||
+        lowerSign === "smart" ||
+        lowerSign === "good" ||
+        lowerSign === "best" ||
+        lowerSign === "yes" ||
+        lowerSign === "bisa" ||
+        lowerSign === "applause";
+
+      const isLetterSpelling = /^[a-z0-9]$/i.test(lowerSign);
+
+      if (isUrgentOrAnger) {
+        browFurrowTarget = 0.92 * intensity;
+        eyeWideTarget = (lowerSign === "marah" ? 0.35 : 0.72) * intensity;
+        frownTarget = 0.75 * intensity;
+        smileTarget = 0.0;
+        mouthOpenTarget = 0.32 * intensity;
+      } else if (isNegation) {
+        browFurrowTarget = 0.85 * intensity;
+        frownTarget = 0.78 * intensity;
+        smileTarget = 0.0;
+      } else if (isQuestion) {
+        browUpTarget = 0.95 * intensity;
+        eyeWideTarget = 0.55 * intensity;
+        smileTarget = 0.16 * intensity;
+        mouthRoundTarget = 0.45 * intensity;
+      } else if (isSadOrEmpathy) {
+        browFurrowTarget = 0.58 * intensity;
+        frownTarget = (lowerSign === "sedih" || lowerSign === "maaf" || lowerSign === "sorry" ? 0.80 : 0.42) * intensity;
+        smileTarget = 0.0;
+      } else if (isHappyGreeting) {
+        smileTarget = 0.76 * intensity;
+        browUpTarget = 0.56 * intensity;
+        eyeWideTarget = 0.18 * intensity;
+      } else if (isLetterSpelling) {
+        // Saat mengeja alfabet (EJA/SPELL): senyum tipis natural + fokus ramah
+        smileTarget = 0.48 * intensity;
+        browUpTarget = 0.32 * intensity;
+      } else {
+        smileTarget = 0.55 * intensity;
+        browUpTarget = 0.32 * intensity;
+      }
+
+      if (isAnimating) {
+        // Artikulasi bibir lembut & lucu (gerakan mungil, tidak terlalu menganga)
+        const speechEnv = bellCurve(Math.max(0.05, Math.min(0.95, activeU)), 0.02, 0.98);
+        const talkOsc = 0.5 + 0.5 * Math.sin(safeClock * 8.0);
+        const roundOsc = 0.5 + 0.5 * Math.cos(safeClock * 5.4);
+        const mouthScale = isLetterSpelling ? 0.28 : 0.52;
+        mouthOpenTarget = Math.max(
+          mouthOpenTarget,
+          (0.08 + 0.36 * talkOsc) * (0.45 + 0.55 * speechEnv) * mouthScale
+        );
+        mouthRoundTarget = Math.max(
+          mouthRoundTarget,
+          0.32 * roundOsc * (0.45 + 0.55 * speechEnv) * (isLetterSpelling ? 0.45 : 0.78)
+        );
+      }
+    }
+
+    const targets: Record<string, number> = {
+      eyeBlink: blinkTarget,
+      eyeWide: eyeWideTarget,
+      browUp: browUpTarget,
+      browFurrow: browFurrowTarget,
+      smile: smileTarget,
+      mouthOpen: mouthOpenTarget,
+      mouthRound: mouthRoundTarget,
+      frown: frownTarget,
+    };
+
+    const smoothDamp = 1 - Math.exp(-11.0 * safeDelta);
+    const blinkDamp = 1 - Math.exp(-32.0 * safeDelta);
+
+    Object.keys(targets).forEach((k) => {
+      const rate = k === "eyeBlink" ? blinkDamp : smoothDamp;
+      const cur = this.morphValues[k] ?? 0;
+      this.morphValues[k] = cur + (targets[k] - cur) * rate;
+    });
+
+    for (let m = 0; m < this.morphMeshes.length; m++) {
+      const mesh = this.morphMeshes[m];
+      const dict = mesh.morphTargetDictionary;
+      const infl = mesh.morphTargetInfluences;
+      if (!dict || !infl) continue;
+
+      for (const name in this.morphValues) {
+        const idx = dict[name];
+        if (idx !== undefined && idx >= 0 && idx < infl.length) {
+          infl[idx] = Math.max(0, Math.min(1, this.morphValues[name]));
+        }
       }
     }
   }
@@ -1996,10 +3016,17 @@ export class RianSkeletalController {
     const safeClock = Number.isFinite(clockTime) ? clockTime : 0;
     const safeDuration = Math.max(0.1, Number.isFinite(this.phraseDuration) ? this.phraseDuration : 1.25);
 
-    // 1. Evaluasi Target Pose: Prioritaskan Rekaman Mocap jika aktif, else Multi-Phase BISINDO
-    if (this.activeMocapClip) {
+    // 1. Evaluasi Target Pose: Timeline Per-Kalimat Kontinu -> Mocap Clip -> Multi-Phase Kata
+    let activeMotionU = this.phraseProgress;
+    const timelineActive = this.sentenceTimeline.length > 0;
+    if (timelineActive) {
+      if (isAnimating) {
+        activeMotionU = this.evaluateSentenceTimeline(safeDelta, safeSpeed);
+      }
+    } else if (this.activeMocapClip) {
       if (isAnimating) {
         this.evaluateMocapClipFrame(safeDelta, safeSpeed);
+        activeMotionU = 0.5;
       }
     } else if (this.currentPhase !== "idle") {
       if (isAnimating) {
@@ -2010,18 +3037,17 @@ export class RianSkeletalController {
         if (this.phraseProgress >= 1.0) {
           if (this.signQueue.length > 0) {
             const nextSign = this.signQueue.shift()!;
-            this.setTargetSign(nextSign);
-          } else {
-            // Ulangi siklus secara halus melalui co-articulation -> prep
-            this.phraseProgress = 0;
-            this.fromQuaternions.clear();
-            this.bonesMap.forEach((bone, key) => {
-              const curQ = this.currentQuaternions.get(key) || bone.quaternion;
-              this.fromQuaternions.set(
-                key,
-                this.isValidQuat(curQ) ? curQ.clone() : new THREE.Quaternion()
-              );
+            this.setTargetSign(nextSign, {
+              nextSign: this.signQueue[0] || this.lookaheadNextSign || null,
+              loop: false,
             });
+          } else if (this.autoLoop) {
+            // Mode preview kata tunggal: ulangi siklus mulus lewat prep
+            this.phraseProgress = 0;
+            this.captureCurrentPoseSnapshot(this.fromQuaternions);
+          } else {
+            // Mode kalimat beruntun: tahan pose co-articulation dengan sabar hingga React/hook mengganti kata
+            this.phraseProgress = 1.0;
           }
         }
       } else {
@@ -2139,14 +3165,34 @@ export class RianSkeletalController {
       this.applyCharacterOverlay(RIAN_BONES.LEFT_SHOULDER, 0, 0, shoulderLift);
     }
 
-    // 5. Non-Manual Markers (NMM) & Artikulasi Stroke BISINDO
-    if (isAnimating && !this.activeMocapClip && this.currentPhase !== "idle") {
-      this.applyNonManualMarkers(this.phraseProgress, safeSpeed);
-      this.applyStrokeArticulation(this.phraseProgress);
+    // 5. Non-Manual Markers (NMM) & Artikulasi Stroke teredam halus (bebas pop/snap saat pindah kata)
+    this.frameOverlayAccum.clear();
+    if (isAnimating && this.currentPhase !== "idle") {
+      this.applyNonManualMarkers(timelineActive ? activeMotionU : this.phraseProgress, safeSpeed);
+      if (!this.activeMocapClip) {
+        if (!timelineActive) {
+          this.applyStrokeArticulation(this.phraseProgress);
+        } else if (this.activeDictEntry?.movement?.pattern !== "STATIC_HOLD") {
+          this.applyStrokeArticulation(activeMotionU);
+        }
+      }
     }
+    this.flushDampedOverlays(safeDelta, safeSpeed);
+
+    // 6. Update Ekspresi Wajah 3D (kedipan alami, alis gramatikal, senyum, artikulasi bibir)
+    this.updateFacialExpressions(
+      safeDelta,
+      safeClock,
+      isAnimating,
+      timelineActive ? activeMotionU : this.phraseProgress
+    );
   }
 
   public getActiveSign(): string {
     return this.activeSignKey;
+  }
+
+  public getMorphValues(): Readonly<Record<string, number>> {
+    return this.morphValues;
   }
 }

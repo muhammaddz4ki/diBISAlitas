@@ -111,7 +111,46 @@ function sanitizeGlossTokens(rawTokens: unknown[]): string[] {
   return sanitized;
 }
 
-function parseGlossContent(contentStr: string): Omit<GlossApiResponse, "cached"> | null {
+const ASL_SYSTEM_PROMPT = `You are a linguistics engine that translates English or Indonesian sentences into ASL (American Sign Language) gloss tokens.
+Return ONLY valid JSON: {"glossTokens": ["WORD1", "WORD2"], "sentenceType": "statement" | "question" | "urgent"}.
+Rules:
+1. Drop articles (a, an, the) and copula verbs (am, is, are, was, were).
+2. Use Topic-Comment order and place WH-questions (WHERE, WHAT, WHO, WHICH) at the end when natural.
+3. Prefer core international ASL vocabulary (HELLO, BYE, PLEASE, THANK_YOU, SORRY, YES, NO, HELP, ASSIST, CAREGIVER, EMERGENCY, HOSPITAL, DOCTOR, WATER, BATHROOM, EAT, GOOD, STOP, WAIT, BLIND, DEAF, DISABILITY, UNDERSTAND, NAME, MY, YOU, WHERE, WHICH).
+4. Keep at most 2 concise proper nouns if spelling names/cities.`;
+
+function sanitizeAslGlossTokens(
+  rawTokens: unknown[],
+  resolveAslWordFn: (word: string) => string | null
+): string[] {
+  const sanitized: string[] = [];
+  let properNounCount = 0;
+
+  for (const raw of rawTokens) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim().replace(/\s+/g, "_");
+    if (!trimmed) continue;
+
+    const resolved = resolveAslWordFn(trimmed.toLowerCase());
+    if (resolved) {
+      sanitized.push(resolved.toUpperCase());
+      continue;
+    }
+
+    if (!trimmed.includes("_") && PROPER_NOUN_PATTERN.test(trimmed) && properNounCount < 2) {
+      sanitized.push(trimmed);
+      properNounCount++;
+    }
+  }
+
+  return sanitized;
+}
+
+function parseGlossContent(
+  contentStr: string,
+  signLang: "bisindo" | "asl" = "bisindo",
+  resolveAslWordFn?: (word: string) => string | null
+): Omit<GlossApiResponse, "cached"> | null {
   if (typeof contentStr !== "string" || !contentStr.trim()) {
     return null;
   }
@@ -127,7 +166,10 @@ function parseGlossContent(contentStr: string): Omit<GlossApiResponse, "cached">
     return null;
   }
 
-  const sanitizedTokens = sanitizeGlossTokens(parsed.glossTokens);
+  const sanitizedTokens =
+    signLang === "asl" && resolveAslWordFn
+      ? sanitizeAslGlossTokens(parsed.glossTokens, resolveAslWordFn)
+      : sanitizeGlossTokens(parsed.glossTokens);
 
   if (sanitizedTokens.length === 0) {
     return null;
@@ -150,8 +192,11 @@ async function callGeminiEndpoint(
   endpointLabel: "ai-studio" | "vertex-ai-express",
   url: string,
   headers: Record<string, string>,
-  rawText: string
+  rawText: string,
+  signLang: "bisindo" | "asl" = "bisindo",
+  resolveAslWordFn?: (word: string) => string | null
 ): Promise<{ status: number; result: Omit<GlossApiResponse, "cached"> | null }> {
+  const activePrompt = signLang === "asl" ? ASL_SYSTEM_PROMPT : SYSTEM_PROMPT;
   const sendRequest = async (includeThinkingConfig: boolean) => {
     const generationConfig: Record<string, unknown> = {
       temperature: 0.1,
@@ -169,7 +214,7 @@ async function callGeminiEndpoint(
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
+          parts: [{ text: activePrompt }],
         },
         contents: [
           {
@@ -209,12 +254,17 @@ async function callGeminiEndpoint(
     .map((p: { text: string }) => p.text)
     .join("");
 
-  return { status: upstreamRes.status, result: parseGlossContent(contentStr) };
+  return {
+    status: upstreamRes.status,
+    result: parseGlossContent(contentStr, signLang, resolveAslWordFn),
+  };
 }
 
 async function callGeminiGloss(
   rawText: string,
-  apiKey: string
+  apiKey: string,
+  signLang: "bisindo" | "asl" = "bisindo",
+  resolveAslWordFn?: (word: string) => string | null
 ): Promise<Omit<GlossApiResponse, "cached"> | null> {
   const configuredModel = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
   const candidateModels = Array.from(
@@ -230,7 +280,9 @@ async function callGeminiGloss(
       "ai-studio",
       aiStudioUrl,
       { "x-goog-api-key": apiKey },
-      rawText
+      rawText,
+      signLang,
+      resolveAslWordFn
     );
     if (primary.result) {
       return primary.result;
@@ -244,7 +296,14 @@ async function callGeminiGloss(
   // (b) Cadangan jika (a) mengembalikan 401/403/404: Vertex AI Express Mode
   if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) {
     const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${configuredModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const secondary = await callGeminiEndpoint("vertex-ai-express", vertexUrl, {}, rawText);
+    const secondary = await callGeminiEndpoint(
+      "vertex-ai-express",
+      vertexUrl,
+      {},
+      rawText,
+      signLang,
+      resolveAslWordFn
+    );
     if (secondary.result) {
       return secondary.result;
     }
@@ -253,7 +312,11 @@ async function callGeminiGloss(
   return null;
 }
 
-async function callOllamaGloss(rawText: string): Promise<Omit<GlossApiResponse, "cached"> | null> {
+async function callOllamaGloss(
+  rawText: string,
+  signLang: "bisindo" | "asl" = "bisindo",
+  resolveAslWordFn?: (word: string) => string | null
+): Promise<Omit<GlossApiResponse, "cached"> | null> {
   const apiKey = process.env.OLLAMA_API_KEY;
   if (!apiKey) {
     return null;
@@ -261,6 +324,7 @@ async function callOllamaGloss(rawText: string): Promise<Omit<GlossApiResponse, 
 
   const baseUrl = (process.env.OLLAMA_BASE_URL || "https://ollama.com").replace(/\/+$/, "");
   const model = process.env.OLLAMA_MODEL || "gpt-oss:20b";
+  const activePrompt = signLang === "asl" ? ASL_SYSTEM_PROMPT : SYSTEM_PROMPT;
 
   const upstreamRes = await fetch(`${baseUrl}/api/chat`, {
     method: "POST",
@@ -276,7 +340,7 @@ async function callOllamaGloss(rawText: string): Promise<Omit<GlossApiResponse, 
         temperature: 0.1,
       },
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: activePrompt },
         { role: "user", content: rawText },
       ],
     }),
@@ -288,22 +352,29 @@ async function callOllamaGloss(rawText: string): Promise<Omit<GlossApiResponse, 
   }
 
   const upstreamData = await upstreamRes.json().catch(() => null);
-  return parseGlossContent(upstreamData?.message?.content);
+  return parseGlossContent(upstreamData?.message?.content, signLang, resolveAslWordFn);
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse<GlossApiResponse>> {
   try {
     const body = await req.json().catch(() => null);
     const rawText = typeof body?.text === "string" ? body.text.trim() : "";
+    const signLang: "bisindo" | "asl" = body?.signLang === "asl" ? "asl" : "bisindo";
 
     if (!rawText || rawText.length > 600) {
       return fallbackResponse();
     }
 
-    const cacheKey = rawText.toLowerCase().replace(/\s+/g, " ");
+    const cacheKey = `${signLang}:${rawText.toLowerCase().replace(/\s+/g, " ")}`;
     const cached = getCachedGloss(cacheKey);
     if (cached) {
       return NextResponse.json({ ...cached, cached: true }, { status: 200 });
+    }
+
+    let resolveAslWordFn: ((w: string) => string | null) | undefined;
+    if (signLang === "asl") {
+      const aslMod = await import("@/utils/aslDictionary");
+      resolveAslWordFn = aslMod.resolveAslWord;
     }
 
     let result: Omit<GlossApiResponse, "cached"> | null = null;
@@ -312,7 +383,7 @@ export async function POST(req: NextRequest): Promise<NextResponse<GlossApiRespo
     const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
     if (geminiApiKey) {
       try {
-        result = await callGeminiGloss(rawText, geminiApiKey);
+        result = await callGeminiGloss(rawText, geminiApiKey, signLang, resolveAslWordFn);
       } catch {
         result = null;
       }
@@ -321,7 +392,7 @@ export async function POST(req: NextRequest): Promise<NextResponse<GlossApiRespo
     // 2. Provider cadangan: Ollama Cloud (jika GEMINI_API_KEY kosong atau gagal)
     if (!result) {
       try {
-        result = await callOllamaGloss(rawText);
+        result = await callOllamaGloss(rawText, signLang, resolveAslWordFn);
       } catch {
         result = null;
       }

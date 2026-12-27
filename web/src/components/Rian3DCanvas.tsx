@@ -7,11 +7,31 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Loader2 } from "lucide-react";
 import {
   RianSkeletalController,
+  type SentenceTimelineItem,
+  type SignLanguageMode,
 } from "@/utils/rianSkeletalEngine";
+import { registerAslClipsOnController } from "@/utils/aslDictionary";
+import { registerDynamicClipsOnController } from "@/utils/mocapManifestRegistry";
+
+export interface SentenceTokenInput {
+  poseKey: string;
+  durationMs: number;
+  type?: string;
+  displayWord?: string;
+  rawText?: string;
+}
 
 export interface Rian3DCanvasProps {
   currentSign?: string;
+  nextSign?: string | null;
+  loop?: boolean;
+  signLanguage?: SignLanguageMode;
   sentenceType?: "statement" | "question" | "urgent";
+  sentenceTokens?: SentenceTokenInput[];
+  sentenceSequenceId?: number;
+  seekTrigger?: { index: number; nonce: number } | null;
+  onSentenceTokenChange?: (index: number) => void;
+  onSentenceComplete?: () => void;
   isAnimating?: boolean;
   speed?: number;
   jacketColor?: "blue" | "dark" | "mustard";
@@ -30,7 +50,15 @@ const BLAZER_COLORS: Record<"blue" | "dark" | "mustard", number[]> = {
 
 export default function Rian3DCanvas({
   currentSign = "neutral",
+  nextSign = null,
+  loop,
+  signLanguage = "bisindo",
   sentenceType = "statement",
+  sentenceTokens,
+  sentenceSequenceId = 0,
+  seekTrigger = null,
+  onSentenceTokenChange,
+  onSentenceComplete,
   isAnimating = true,
   speed = 1.0,
   jacketColor = "blue",
@@ -52,6 +80,19 @@ export default function Rian3DCanvas({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controllerRef = useRef<RianSkeletalController | null>(null);
   const blazerMaterialRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const faceUniformsRef = useRef<{
+    uEyeBlink: { value: number };
+    uBrowFurrow: { value: number };
+    uSmile: { value: number };
+    uMouthOpen: { value: number };
+    uMouthRound: { value: number };
+  }>({
+    uEyeBlink: { value: 0 },
+    uBrowFurrow: { value: 0 },
+    uSmile: { value: 0 },
+    uMouthOpen: { value: 0 },
+    uMouthRound: { value: 0 },
+  });
   const skinnedMeshesRef = useRef<THREE.SkinnedMesh[]>([]);
   const modelRootRef = useRef<THREE.Object3D | null>(null);
   const animFrameIdRef = useRef<number | null>(null);
@@ -59,12 +100,20 @@ export default function Rian3DCanvas({
   // Refs untuk callback agar WebGL useEffect tidak pernah unmount saat parent re-render
   const onLoadedRef = useRef(onLoaded);
   const onErrorRef = useRef(onError);
+  const onSentenceTokenChangeRef = useRef(onSentenceTokenChange);
+  const onSentenceCompleteRef = useRef(onSentenceComplete);
   useEffect(() => {
     onLoadedRef.current = onLoaded;
   }, [onLoaded]);
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
+  useEffect(() => {
+    onSentenceTokenChangeRef.current = onSentenceTokenChange;
+  }, [onSentenceTokenChange]);
+  useEffect(() => {
+    onSentenceCompleteRef.current = onSentenceComplete;
+  }, [onSentenceComplete]);
 
   // Parallax koordinat mouse kursor
   const mousePosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -74,19 +123,94 @@ export default function Rian3DCanvas({
 
   // Refs reaktif untuk props agar tidak memicu unmount WebGL berulang
   const currentSignRef = useRef<string>(currentSign);
+  const nextSignRef = useRef<string | null>(nextSign);
+  const loopRef = useRef<boolean | undefined>(loop);
+  const signLanguageRef = useRef<SignLanguageMode>(signLanguage);
+  const sentenceTypeRef = useRef<"statement" | "question" | "urgent">(sentenceType);
+  const sentenceTokensRef = useRef<SentenceTokenInput[] | undefined>(sentenceTokens);
+  const sentenceSeqIdRef = useRef<number>(sentenceSequenceId);
+  const timelineRunNonceRef = useRef<number>(0);
   const isAnimatingRef = useRef<boolean>(isAnimating);
   const speedRef = useRef<number>(speed);
   const enableParallaxRef = useRef<boolean>(enableParallax);
   const enableBreathingRef = useRef<boolean>(enableBreathing);
   const jacketColorRef = useRef<"blue" | "dark" | "mustard">(jacketColor);
 
+  const launchSentenceTimeline = useCallback(
+    async (
+      controller: RianSkeletalController,
+      tokens: SentenceTokenInput[],
+      lang: SignLanguageMode,
+      sType: "statement" | "question" | "urgent"
+    ) => {
+      const nonce = ++timelineRunNonceRef.current;
+      const keys = tokens.filter((t) => t.type !== "pause").map((t) => t.poseKey);
+      if (keys.length > 0) {
+        if (lang === "asl") {
+          await registerAslClipsOnController(controller, keys);
+        } else {
+          await registerDynamicClipsOnController(controller, lang, keys);
+        }
+      }
+      if (timelineRunNonceRef.current !== nonce) return;
+
+      const items: SentenceTimelineItem[] = tokens.map((t) => ({
+        poseKey: t.poseKey || "neutral",
+        durationSec: Math.max(0.28, (t.durationMs || 950) / 1000),
+        isFingerspelling: t.type === "fingerspelling",
+        displayWord: t.displayWord,
+        rawText: t.rawText,
+      }));
+
+      controller.playSentenceTimeline(items, {
+        language: lang,
+        sentenceType: sType,
+        onStepChange: (idx) => onSentenceTokenChangeRef.current?.(idx),
+        onComplete: () => onSentenceCompleteRef.current?.(),
+      });
+    },
+    []
+  );
+
   useEffect(() => {
     currentSignRef.current = currentSign;
+    nextSignRef.current = nextSign;
+    loopRef.current = loop;
+    signLanguageRef.current = signLanguage;
+    sentenceTypeRef.current = sentenceType;
+    sentenceTokensRef.current = sentenceTokens;
+    sentenceSeqIdRef.current = sentenceSequenceId;
+
+    // Jika sedang memutar timeline kalimat kontinu, jangan interupsi dengan pose tunggal
+    if (sentenceSequenceId > 0 && sentenceTokens && sentenceTokens.length > 0) {
+      return;
+    }
+
     if (controllerRef.current) {
       const target = currentSign && currentSign.trim() ? currentSign : "neutral";
-      controllerRef.current.setTargetSign(target);
+      controllerRef.current.setTargetSign(target, {
+        nextSign: nextSign ?? null,
+        loop,
+        language: signLanguage,
+      });
     }
-  }, [currentSign]);
+  }, [currentSign, nextSign, loop, signLanguage, sentenceType, sentenceTokens, sentenceSequenceId]);
+
+  useEffect(() => {
+    if (!controllerRef.current) return;
+    if (sentenceSequenceId > 0 && sentenceTokens && sentenceTokens.length > 0) {
+      void launchSentenceTimeline(controllerRef.current, sentenceTokens, signLanguage, sentenceType);
+    } else if (sentenceSequenceId === 0) {
+      timelineRunNonceRef.current++;
+      controllerRef.current.stopSentenceTimeline();
+    }
+  }, [sentenceSequenceId, sentenceTokens, signLanguage, sentenceType, launchSentenceTimeline]);
+
+  useEffect(() => {
+    if (seekTrigger && controllerRef.current) {
+      controllerRef.current.seekSentenceTimeline(seekTrigger.index);
+    }
+  }, [seekTrigger]);
 
   useEffect(() => {
     if (controllerRef.current) {
@@ -227,9 +351,9 @@ export default function Rian3DCanvas({
     chestFill.position.set(0, 0.9, 1.9);
     scene.add(chestFill);
 
-    // 5. Muat Model Rian Berkerangka (rian_rigged.glb)
+    // 5. Muat Model Rian Berkerangka (rian_rigged.glb dengan cache-bust versi ekspresi cute)
     const loader = new GLTFLoader();
-    const modelUrl = "/avatars/rian_rigged.glb";
+    const modelUrl = "/avatars/rian_rigged.glb?v=20261227-cute5";
 
     loader.load(
       modelUrl,
@@ -300,7 +424,8 @@ export default function Rian3DCanvas({
               : [mesh.material];
 
             materials.forEach((mat) => {
-              if (mat && mat.name === "Blazer") {
+              if (!mat) return;
+              if (mat.name === "Blazer") {
                 blazerMaterialRef.current = mat as THREE.MeshStandardMaterial;
                 const rgba =
                   BLAZER_COLORS[jacketColorRef.current] || BLAZER_COLORS.blue;
@@ -309,6 +434,73 @@ export default function Rian3DCanvas({
                   rgba[1],
                   rgba[2]
                 );
+              } else if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                const stdMat = mat as THREE.MeshStandardMaterial;
+                const faceU = faceUniformsRef.current;
+                stdMat.customProgramCacheKey = () => "rian-face-nmm-v3-cute";
+                stdMat.onBeforeCompile = (shader) => {
+                  shader.uniforms.uEyeBlink = faceU.uEyeBlink;
+                  shader.uniforms.uBrowFurrow = faceU.uBrowFurrow;
+                  shader.uniforms.uSmile = faceU.uSmile;
+                  shader.uniforms.uMouthOpen = faceU.uMouthOpen;
+                  shader.uniforms.uMouthRound = faceU.uMouthRound;
+
+                  shader.vertexShader =
+                    "varying vec3 vRianRestPos;\n" +
+                    shader.vertexShader.replace(
+                      "#include <begin_vertex>",
+                      "#include <begin_vertex>\nvRianRestPos = position;"
+                    );
+
+                  shader.fragmentShader =
+                    `varying vec3 vRianRestPos;
+uniform float uEyeBlink;
+uniform float uBrowFurrow;
+uniform float uSmile;
+uniform float uMouthOpen;
+uniform float uMouthRound;
+` +
+                    shader.fragmentShader.replace(
+                      "#include <map_fragment>",
+                      `#include <map_fragment>
+if (vRianRestPos.x > 0.036 && vRianRestPos.z > 0.295 && vRianRestPos.z < 0.420 && abs(vRianRestPos.y) < 0.072) {
+  // Mulut mungil Pixar lembut & ramah (tanpa celah merah besar atau gigi tajam)
+  float openAmt = clamp(max(uMouthOpen * 0.85, uMouthRound * 0.72), 0.0, 0.85);
+  if (openAmt > 0.08) {
+    float smileBias = clamp(uSmile, 0.0, 1.0);
+    float mW = mix(0.0068, 0.0098, smileBias) * (1.0 - 0.30 * uMouthRound);
+    float mH = mix(0.0018, 0.0052, openAmt);
+    float mCz = 0.3185 - 0.0018 * openAmt;
+    float dxM = (vRianRestPos.y - (-0.0025)) / max(0.003, mW);
+    float dzM = (vRianRestPos.z - mCz) / max(0.0018, mH);
+    float ellip = dxM * dxM + dzM * dzM;
+    float cavMask = (1.0 - smoothstep(0.32, 1.0, ellip)) * smoothstep(0.048, 0.056, vRianRestPos.x) * smoothstep(0.08, 0.38, openAmt);
+    vec3 softMouthCol = vec3(0.42, 0.14, 0.13);
+    diffuseColor.rgb = mix(diffuseColor.rgb, softMouthCol, cavMask * 0.62);
+  }
+  // Rona pipi hangat super halus saat tersenyum
+  if (uSmile > 0.20) {
+    vec2 cL = (vec2(vRianRestPos.y, vRianRestPos.z) - vec2(-0.029, 0.333)) / vec2(0.013, 0.009);
+    vec2 cR = (vec2(vRianRestPos.y, vRianRestPos.z) - vec2(0.024, 0.333)) / vec2(0.013, 0.009);
+    float cheekM = max(exp(-dot(cL, cL)), exp(-dot(cR, cR))) * smoothstep(0.044, 0.053, vRianRestPos.x);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.46, 0.38), cheekM * clamp(uSmile, 0.0, 1.0) * 0.10);
+  }
+  // Kelopak mata hangat alami saat berkedip
+  if (uEyeBlink > 0.20 && vRianRestPos.x < 0.0522) {
+    float pkt = smoothstep(0.0522, 0.0496, vRianRestPos.x) * smoothstep(0.011, 0.017, abs(vRianRestPos.y - (-0.0025)));
+    vec2 eL = (vec2(vRianRestPos.y, vRianRestPos.z) - vec2(-0.030, 0.369)) / vec2(0.012, 0.010);
+    vec2 eR = (vec2(vRianRestPos.y, vRianRestPos.z) - vec2(0.025, 0.369)) / vec2(0.012, 0.010);
+    float eyeBallM = max(exp(-dot(eL, eL)), exp(-dot(eR, eR))) * pkt;
+    float lidBlend = smoothstep(0.25, 0.85, uEyeBlink) * eyeBallM;
+    float lashLine = exp(-pow((vRianRestPos.z - 0.367) / 0.0018, 2.0)) * eyeBallM * smoothstep(0.45, 0.90, uEyeBlink);
+    vec3 skinCol = vec3(0.84, 0.48, 0.30);
+    vec3 lidCol = mix(skinCol, vec3(0.18, 0.09, 0.06), lashLine * 0.82);
+    diffuseColor.rgb = mix(diffuseColor.rgb, lidCol, clamp(lidBlend, 0.0, 1.0));
+  }
+}`
+                    );
+                };
+                stdMat.needsUpdate = true;
               }
             });
           }
@@ -316,15 +508,33 @@ export default function Rian3DCanvas({
 
         skinnedMeshesRef.current = collectedSkinnedMeshes;
 
-        // Inisialisasi Skeletal Motion Controller dengan Fuzzy Bone Resolver
+        // Inisialisasi Skeletal Motion Controller dengan Fuzzy Bone Resolver + Ekspresi Wajah Morph Targets
         const controller = new RianSkeletalController(bones);
+        controller.registerMorphMeshes(collectedSkinnedMeshes);
         controllerRef.current = controller;
 
-        const initialSign =
-          currentSignRef.current && currentSignRef.current.trim()
-            ? currentSignRef.current
-            : "neutral";
-        controller.setTargetSign(initialSign);
+        if (
+          sentenceSeqIdRef.current > 0 &&
+          sentenceTokensRef.current &&
+          sentenceTokensRef.current.length > 0
+        ) {
+          void launchSentenceTimeline(
+            controller,
+            sentenceTokensRef.current,
+            signLanguageRef.current,
+            sentenceTypeRef.current
+          );
+        } else {
+          const initialSign =
+            currentSignRef.current && currentSignRef.current.trim()
+              ? currentSignRef.current
+              : "neutral";
+          controller.setTargetSign(initialSign, {
+            nextSign: nextSignRef.current ?? null,
+            loop: loopRef.current,
+            language: signLanguageRef.current,
+          });
+        }
 
         setIsLoading(false);
         onLoadedRef.current?.();
@@ -362,6 +572,13 @@ export default function Rian3DCanvas({
           clockTime: elapsed,
           isAnimating: isAnimatingRef.current,
         });
+        const mv = controllerRef.current.getMorphValues();
+        const fu = faceUniformsRef.current;
+        fu.uEyeBlink.value = mv.eyeBlink ?? 0;
+        fu.uBrowFurrow.value = mv.browFurrow ?? 0;
+        fu.uSmile.value = mv.smile ?? 0;
+        fu.uMouthOpen.value = mv.mouthOpen ?? 0;
+        fu.uMouthRound.value = mv.mouthRound ?? 0;
       }
 
       if (modelRootRef.current) {

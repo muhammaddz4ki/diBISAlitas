@@ -3,6 +3,20 @@ import {
   lookupBisindoEntry,
   translateTextToBisindoQueue,
 } from "./bisindoDictionary";
+import {
+  lookupAslEntry,
+  translateTextToAslQueue,
+  getAslClipUrl,
+  type SignLanguageMode,
+} from "./aslDictionary";
+import {
+  ensureDynamicManifestLoaded,
+  getDynamicManifestClipEntry,
+  getDynamicManifestClipUrl,
+  warmAllDynamicManifests,
+} from "./mocapManifestRegistry";
+
+export type { SignLanguageMode };
 
 export type SignTokenType = "gesture" | "fingerspelling" | "pause";
 
@@ -11,13 +25,15 @@ export interface SignToken {
   rawText: string;             // Teks token asli, misal: "Aksesibilitas", "Cerdas", "Halo"
   displayWord: string;         // Kata tampilan
   type: SignTokenType;
-  poseKey: string;             // 'terima_kasih' | 'halo' | 'salam' | 'bisa' | 'ya' | 'tolong'
+  poseKey: string;             // Kunci pose atau nama klip mocap
   assetUrl: string;            // URL render 3D Rian POLMAN utama
   animationFrames: string[];   // Rangkaian multi-frame gerak 3D Rian POLMAN
   durationMs: number;          // Durasi tampil peraga (ms)
   description?: string;        // Deskripsi teknis peragaan
   letterIndex?: number;
   totalLetters?: number;
+  language?: SignLanguageMode;
+  clipUrl?: string | null;
 }
 
 /**
@@ -348,9 +364,86 @@ function cleanWord(str: string): string {
  */
 export function parseTextToSignQueue(
   text: string,
-  customItems: BisindoItem[] = []
+  customItems: BisindoItem[] = [],
+  signLanguage: SignLanguageMode = "bisindo"
 ): SignToken[] {
   if (!text || !text.trim()) return [];
+  warmAllDynamicManifests();
+
+  if (signLanguage === "asl") {
+    const aslTokens = translateTextToAslQueue(text);
+    const aslQueue: SignToken[] = [];
+    let ti = 0;
+    while (ti < aslTokens.length) {
+      const at = aslTokens[ti];
+      // Jika kata OOV ternyata sudah ada di /motions/asl/manifest.json, pakai klip kata penuh!
+      if (at.isFingerspelling && at.sourceWord) {
+        const dynWord = getDynamicManifestClipEntry("asl", at.sourceWord);
+        if (dynWord) {
+          const wordUp = at.sourceWord.toUpperCase();
+          aslQueue.push({
+            id: `asl-dyn-${aslQueue.length}`,
+            rawText: at.sourceWord,
+            displayWord: wordUp,
+            type: "gesture",
+            poseKey: dynWord.key,
+            assetUrl: "/avatars/rian_neutral.jpg",
+            animationFrames: ["/avatars/rian_neutral.jpg"],
+            durationMs: Math.max(680, Math.round(dynWord.duration * 1000)),
+            language: "asl",
+            clipUrl: dynWord.file,
+            description: `ASL Motion Capture: ${wordUp}`,
+          });
+          while (
+            ti < aslTokens.length &&
+            aslTokens[ti].isFingerspelling &&
+            aslTokens[ti].sourceWord === at.sourceWord
+          ) {
+            ti++;
+          }
+          continue;
+        }
+      }
+      const entry = lookupAslEntry(at.key);
+      const frames = RIAN_GESTURE_FRAMES[at.key] || ["/avatars/rian_neutral.jpg"];
+      aslQueue.push({
+        id: `asl-token-${aslQueue.length}`,
+        rawText: at.displayWord || at.sourceWord || at.label,
+        displayWord: at.isFingerspelling ? at.sourceWord : (at.displayWord || at.label),
+        type: at.isFingerspelling ? "fingerspelling" : "gesture",
+        poseKey: at.key,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: at.durationMs,
+        letterIndex: at.letterIndex,
+        totalLetters: at.totalLetters,
+        language: "asl",
+        clipUrl: getAslClipUrl(at.key),
+        description:
+          entry?.description ||
+          (at.isFingerspelling
+            ? `ASL Fingerspelling: ${at.captionText}`
+            : `ASL Sign: ${at.label}`),
+      });
+      ti++;
+    }
+
+    if (aslQueue.length > 0) {
+      aslQueue.push({
+        id: `asl-token-neutral-${aslQueue.length}`,
+        rawText: "Ready Position",
+        displayWord: "",
+        type: "pause",
+        poseKey: "neutral",
+        assetUrl: "/avatars/rian_neutral.jpg",
+        animationFrames: ["/avatars/rian_neutral.jpg"],
+        durationMs: 550,
+        language: "asl",
+        description: "Neutral resting position",
+      });
+    }
+    return aslQueue;
+  }
 
   const queue: SignToken[] = [];
   let tokenCounter = 0;
@@ -359,11 +452,21 @@ export function parseTextToSignQueue(
   const rawWords = text.trim().split(/\s+/);
   let i = 0;
 
+  const BISINDO_STOPWORDS = new Set([
+    "dan", "yang", "di", "ke", "dari", "pada", "secara", "para", "serta",
+    "bagi", "ialah", "adalah", "tersebut", "and", "the", "of", "in", "on", "to", "for", "with", "a", "an"
+  ]);
+
   while (i < rawWords.length) {
     const rawWord = rawWords[i];
     const cleaned = cleanWord(rawWord).toLowerCase();
 
     if (!cleaned) {
+      i++;
+      continue;
+    }
+
+    if (rawWords.length > 2 && BISINDO_STOPWORDS.has(cleaned) && !lookupBisindoEntry(cleaned)) {
       i++;
       continue;
     }
@@ -389,19 +492,45 @@ export function parseTextToSignQueue(
       continue;
     }
 
-    // 1. Greedy Multi-Word Matching untuk frasa kamus majemuk
+    // 1. Greedy Multi-Word Matching: cek manifest mocap dinamis dahulu lalu MULTI_WORD_PHRASES
+    let matchedDynPhrase: { key: string; file: string; duration: number; combo: string } | null = null;
     let matchedPhrase: PhraseMapping | undefined;
     let matchedWordCount = 0;
 
     for (let len = Math.min(5, rawWords.length - i); len >= 2; len--) {
       const sliceWords = rawWords.slice(i, i + len).map((w) => cleanWord(w).toLowerCase()).filter(Boolean);
       const combo = sliceWords.join(" ");
+      const dynHit = getDynamicManifestClipEntry("bisindo", combo);
+      if (dynHit) {
+        matchedDynPhrase = { key: dynHit.key, file: dynHit.file, duration: dynHit.duration, combo: combo.toUpperCase() };
+        matchedWordCount = len;
+        break;
+      }
       const found = MULTI_WORD_PHRASES.find((p) => p.phrase === combo);
       if (found) {
         matchedPhrase = found;
         matchedWordCount = len;
         break;
       }
+    }
+
+    if (matchedDynPhrase) {
+      const frames = RIAN_GESTURE_FRAMES[matchedDynPhrase.key] || RIAN_GESTURE_FRAMES.salam;
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: matchedDynPhrase.combo,
+        displayWord: matchedDynPhrase.combo,
+        type: "gesture",
+        poseKey: matchedDynPhrase.key,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: Math.max(700, Math.round(matchedDynPhrase.duration * 1000)),
+        language: "bisindo",
+        clipUrl: matchedDynPhrase.file,
+        description: `Peragaan Motion Capture BISINDO: ${matchedDynPhrase.combo}`,
+      });
+      i += matchedWordCount;
+      continue;
     }
 
     if (matchedPhrase) {
@@ -418,6 +547,7 @@ export function parseTextToSignQueue(
             assetUrl: frames[0],
             animationFrames: frames,
             durationMs: bt.durationMs,
+            language: "bisindo",
             description: matchedPhrase?.description || bt.label,
           });
         });
@@ -431,11 +561,48 @@ export function parseTextToSignQueue(
           poseKey: matchedPhrase.poseKey,
           assetUrl: frames[0],
           animationFrames: frames,
-          durationMs: 1200,
+          durationMs: 1100,
+          language: "bisindo",
           description: matchedPhrase.description,
         });
       }
       i += matchedWordCount;
+      continue;
+    }
+
+    // Pemetaan cepat kata-kata domain website/sosial/EN->BISINDO agar tidak tersendat EJA huruf
+    const EXTRA_DOMAIN_MAP: Record<string, { poseKey: string; label: string }> = {
+      sosial: { poseKey: "bersama", label: "SOSIAL / BERSAMA" },
+      social: { poseKey: "bersama", label: "SOSIAL / BERSAMA" },
+      dampak: { poseKey: "nyata", label: "DAMPAK NYATA" },
+      impact: { poseKey: "nyata", label: "DAMPAK" },
+      inklusivitas: { poseKey: "setara", label: "INKLUSIVITAS" },
+      inclusivity: { poseKey: "setara", label: "INKLUSIVITAS" },
+      inklusif: { poseKey: "setara", label: "INKLUSIF" },
+      inclusive: { poseKey: "setara", label: "INKLUSIF" },
+      smart: { poseKey: "bisa", label: "CERDAS" },
+      cerdas: { poseKey: "bisa", label: "CERDAS" },
+      ai: { poseKey: "sistem", label: "AI PINTAR" },
+      platform: { poseKey: "sistem", label: "PLATFORM" },
+      fitur: { poseKey: "bantu", label: "FITUR" },
+      accessibility: { poseKey: "akses", label: "AKSESIBILITAS" },
+    };
+    const domainHit = EXTRA_DOMAIN_MAP[cleaned];
+    if (domainHit) {
+      const frames = RIAN_GESTURE_FRAMES[domainHit.poseKey] || RIAN_GESTURE_FRAMES.bisa;
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: rawWord,
+        displayWord: domainHit.label,
+        type: "gesture",
+        poseKey: domainHit.poseKey,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: 950,
+        language: "bisindo",
+        description: `Peragaan BISINDO untuk ${domainHit.label}`,
+      });
+      i++;
       continue;
     }
 
@@ -462,9 +629,31 @@ export function parseTextToSignQueue(
       continue;
     }
 
+    // 2b. Cek klip mocap BISINDO dinamis dari /motions/bisindo/manifest.json
+    const dynWordMatch = getDynamicManifestClipEntry("bisindo", cleaned);
+    if (dynWordMatch) {
+      const frames = RIAN_GESTURE_FRAMES[dynWordMatch.key] || RIAN_GESTURE_FRAMES.salam;
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: rawWord,
+        displayWord: rawWord.toUpperCase(),
+        type: "gesture",
+        poseKey: dynWordMatch.key,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: Math.max(700, Math.round(dynWordMatch.duration * 1000)),
+        language: "bisindo",
+        clipUrl: dynWordMatch.file,
+        description: `Peragaan Motion Capture BISINDO untuk ${rawWord.toUpperCase()}`,
+      });
+      i++;
+      continue;
+    }
+
     // 3. Resolusi via Kamus Penuh BISINDO + Indonesian Stemmer + Synonym + Auto-Fingerspelling OOV
     const bisindoTokens = translateTextToBisindoQueue(rawWord);
     bisindoTokens.forEach((bt) => {
+      const dynUrl = getDynamicManifestClipUrl("bisindo", bt.key);
       if (bt.isFingerspelling) {
         queue.push({
           id: `token-${tokenCounter++}`,
@@ -477,6 +666,8 @@ export function parseTextToSignQueue(
           durationMs: bt.durationMs,
           letterIndex: bt.letterIndex,
           totalLetters: bt.totalLetters,
+          language: "bisindo",
+          clipUrl: dynUrl,
           description: `Ejaan jari BISINDO: ${bt.captionText}`,
         });
       } else {
@@ -491,6 +682,8 @@ export function parseTextToSignQueue(
           assetUrl: frames[0],
           animationFrames: frames,
           durationMs: bt.durationMs,
+          language: "bisindo",
+          clipUrl: dynUrl,
           description: entry?.description || `Peragaan BISINDO untuk ${bt.label}`,
         });
       }
@@ -529,11 +722,12 @@ export interface ResolvedBisindoSequence {
 const CLIENT_GLOSS_CACHE = new Map<string, ResolvedBisindoSequence>();
 
 /**
- * Mengonversi array glossTokens (hasil Ollama Cloud) menjadi SignToken[] siap putar.
+ * Mengonversi array glossTokens (hasil Ollama/Gemini Cloud) menjadi SignToken[] siap putar.
  */
 function buildTokensFromGloss(
   glossTokens: string[],
-  customItems: BisindoItem[] = []
+  customItems: BisindoItem[] = [],
+  signLanguage: SignLanguageMode = "bisindo"
 ): SignToken[] {
   const queue: SignToken[] = [];
   let tokenCounter = 0;
@@ -541,6 +735,47 @@ function buildTokensFromGloss(
   for (const rawTok of glossTokens) {
     const cleaned = cleanWord(rawTok).toLowerCase();
     if (!cleaned) continue;
+
+    if (signLanguage === "asl") {
+      const dynAsl = getDynamicManifestClipEntry("asl", rawTok);
+      const aslTokens = translateTextToAslQueue(rawTok);
+      if (dynAsl && aslTokens.every((t) => t.isFingerspelling)) {
+        queue.push({
+          id: `asl-dyn-gloss-${tokenCounter++}`,
+          rawText: rawTok,
+          displayWord: rawTok.toUpperCase(),
+          type: "gesture",
+          poseKey: dynAsl.key,
+          assetUrl: "/avatars/rian_neutral.jpg",
+          animationFrames: ["/avatars/rian_neutral.jpg"],
+          durationMs: Math.max(680, Math.round(dynAsl.duration * 1000)),
+          language: "asl",
+          clipUrl: dynAsl.file,
+          description: `ASL Motion Capture: ${rawTok.toUpperCase()}`,
+        });
+        continue;
+      }
+      aslTokens.forEach((at) => {
+        const entry = lookupAslEntry(at.key);
+        const frames = RIAN_GESTURE_FRAMES[at.key] || ["/avatars/rian_neutral.jpg"];
+        queue.push({
+          id: `asl-gloss-${tokenCounter++}`,
+          rawText: rawTok,
+          displayWord: at.isFingerspelling ? at.sourceWord : (at.displayWord || at.label),
+          type: at.isFingerspelling ? "fingerspelling" : "gesture",
+          poseKey: at.key,
+          assetUrl: frames[0],
+          animationFrames: frames,
+          durationMs: at.durationMs,
+          letterIndex: at.letterIndex,
+          totalLetters: at.totalLetters,
+          language: "asl",
+          clipUrl: getAslClipUrl(at.key),
+          description: entry?.description || `ASL Sign: ${at.label}`,
+        });
+      });
+      continue;
+    }
 
     const customHit = customItems.find(
       (item) => item.word.toLowerCase() === cleaned || item.id.toLowerCase() === cleaned
@@ -558,6 +793,25 @@ function buildTokensFromGloss(
         animationFrames: frames,
         durationMs: 1150,
         description: customHit.description || `Peragaan 3D untuk ${customHit.word}`,
+      });
+      continue;
+    }
+
+    const dynHit = getDynamicManifestClipEntry("bisindo", cleaned);
+    if (dynHit) {
+      const frames = RIAN_GESTURE_FRAMES[dynHit.key] || RIAN_GESTURE_FRAMES.salam;
+      queue.push({
+        id: `token-${tokenCounter++}`,
+        rawText: rawTok,
+        displayWord: rawTok.toUpperCase(),
+        type: "gesture",
+        poseKey: dynHit.key,
+        assetUrl: frames[0],
+        animationFrames: frames,
+        durationMs: Math.max(700, Math.round(dynHit.duration * 1000)),
+        language: "bisindo",
+        clipUrl: dynHit.file,
+        description: `Peragaan Motion Capture BISINDO untuk ${rawTok.toUpperCase()}`,
       });
       continue;
     }
@@ -621,14 +875,18 @@ function buildTokensFromGloss(
 export async function resolveBisindoSequenceAsync(
   text: string,
   signal?: AbortSignal,
-  customItems: BisindoItem[] = []
+  customItems: BisindoItem[] = [],
+  signLanguage: SignLanguageMode = "bisindo"
 ): Promise<ResolvedBisindoSequence> {
   const trimmed = (text || "").trim();
   if (!trimmed) {
     return { tokens: [], sentenceType: "statement", source: "local" };
   }
 
-  const cacheKey = trimmed.toLowerCase().replace(/\s+/g, " ");
+  // Pastikan manifest klip mocap (/motions/{lang}/manifest.json) sudah terindeks sebelum tokenisasi
+  await ensureDynamicManifestLoaded(signLanguage);
+
+  const cacheKey = `${signLanguage}:${trimmed.toLowerCase().replace(/\s+/g, " ")}`;
   const cached = CLIENT_GLOSS_CACHE.get(cacheKey);
   if (cached) {
     return cached;
@@ -637,9 +895,16 @@ export async function resolveBisindoSequenceAsync(
   const words = trimmed.split(/\s+/).filter(Boolean);
   const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
 
+  const hasSingleWordMatch =
+    words.length === 1 &&
+    (getDynamicManifestClipEntry(signLanguage, cleanWord(words[0])) !== null ||
+      (signLanguage === "asl"
+        ? lookupAslEntry(cleanWord(words[0])) !== null
+        : lookupBisindoEntry(cleanWord(words[0])) !== null));
+
   // 1 kata yang ada di kamus atau saat offline -> langsung pakai tokenizer lokal
-  if (isOffline || (words.length === 1 && lookupBisindoEntry(cleanWord(words[0])) !== null)) {
-    const localTokens = parseTextToSignQueue(trimmed, customItems);
+  if (isOffline || hasSingleWordMatch) {
+    const localTokens = parseTextToSignQueue(trimmed, customItems, signLanguage);
     const localResult: ResolvedBisindoSequence = {
       tokens: localTokens,
       sentenceType: trimmed.includes("?") ? "question" : "statement",
@@ -652,14 +917,14 @@ export async function resolveBisindoSequenceAsync(
     const res = await fetch("/api/bisindo-gloss", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: trimmed }),
+      body: JSON.stringify({ text: trimmed, signLang: signLanguage }),
       signal,
     });
 
     if (res.ok) {
       const data = await res.json();
       if (!data?.fallback && Array.isArray(data?.glossTokens) && data.glossTokens.length > 0) {
-        const glossedTokens = buildTokensFromGloss(data.glossTokens, customItems);
+        const glossedTokens = buildTokensFromGloss(data.glossTokens, customItems, signLanguage);
         if (glossedTokens.length > 0) {
           const sentenceType: BisindoSentenceType =
             data.sentenceType === "question" ||
@@ -681,10 +946,51 @@ export async function resolveBisindoSequenceAsync(
     // Abaikan error jaringan atau AbortError dan lanjut ke fallback lokal
   }
 
-  const fallbackTokens = parseTextToSignQueue(trimmed, customItems);
+  const fallbackTokens = parseTextToSignQueue(trimmed, customItems, signLanguage);
   return {
     tokens: fallbackTokens,
     sentenceType: trimmed.includes("?") ? "question" : "statement",
     source: "local",
   };
+}
+
+export interface SentenceWordGroup {
+  word: string;
+  firstIndex: number;
+  lastIndex: number;
+  isFingerspelling: boolean;
+}
+
+/**
+ * Mengelompokkan antrean SignToken (termasuk huruf-huruf ejaan jari beruntun dari 1 kata)
+ * menjadi daftar kata utuh agar tampilan kalimat tetap mengalir sebagai 1 kalimat penuh.
+ */
+export function groupTokensByWord(tokens: SignToken[]): SentenceWordGroup[] {
+  const groups: SentenceWordGroup[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "pause") continue;
+
+    const label = (t.displayWord || t.rawText || "").trim();
+    if (!label) continue;
+
+    const prev = groups[groups.length - 1];
+    if (
+      t.type === "fingerspelling" &&
+      prev &&
+      prev.isFingerspelling &&
+      prev.word.toUpperCase() === label.toUpperCase() &&
+      prev.lastIndex === i - 1
+    ) {
+      prev.lastIndex = i;
+    } else {
+      groups.push({
+        word: label,
+        firstIndex: i,
+        lastIndex: i,
+        isFingerspelling: t.type === "fingerspelling",
+      });
+    }
+  }
+  return groups;
 }

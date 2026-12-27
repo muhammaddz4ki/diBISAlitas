@@ -1,0 +1,327 @@
+{
+  "version": 1,
+  "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)",
+  "skeleton": "mixamo_rian",
+  "clips": {
+    "apa": {
+      "file": "/motions/bisindo/w_apa.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Apa_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "apa_kabar": {
+      "file": "/motions/bisindo/w_apa_kabar.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Apa Kabar_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "bagaimana": {
+      "file": "/motions/bisindo/w_bagaimana.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Bagaimana_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "baik": {
+      "file": "/motions/bisindo/w_baik.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Baik_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "belajar": {
+      "file": "/motions/bisindo/w_belajar.json",
+      "duration": 0.792,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Belajar_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "berapa": {
+      "file": "/motions/bisindo/w_berapa.json",
+      "duration": 0.75,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Berapa_011",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "berdiri": {
+      "file": "/motions/bisindo/w_berdiri.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Berdiri_003",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "bingung": {
+      "file": "/motions/bisindo/w_bingung.json",
+      "duration": 0.75,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Bingung_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "dia": {
+      "file": "/motions/bisindo/w_dia.json",
+      "duration": 0.75,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Dia_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "dimana": {
+      "file": "/motions/bisindo/w_dimana.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Dimana_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "duduk": {
+      "file": "/motions/bisindo/w_duduk.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Duduk_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "halo": {
+      "file": "/motions/bisindo/w_halo.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Halo_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kalian": {
+      "file": "/motions/bisindo/w_kalian.json",
+      "duration": 0.833,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kalian_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kami": {
+      "file": "/motions/bisindo/w_kami.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kami_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kamu": {
+      "file": "/motions/bisindo/w_kamu.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kamu_011",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kapan": {
+      "file": "/motions/bisindo/w_kapan.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kapan_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kemana": {
+      "file": "/motions/bisindo/w_kemana.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kemana_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "kita": {
+      "file": "/motions/bisindo/w_kita.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Kita_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "makan": {
+      "file": "/motions/bisindo/w_makan.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Makan_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "mandi": {
+      "file": "/motions/bisindo/w_mandi.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Mandi_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "marah": {
+      "file": "/motions/bisindo/w_marah.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Marah_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "melihat": {
+      "file": "/motions/bisindo/w_melihat.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Melihat_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "membaca": {
+      "file": "/motions/bisindo/w_membaca.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Membaca_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "menulis": {
+      "file": "/motions/bisindo/w_menulis.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Menulis_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "mereka": {
+      "file": "/motions/bisindo/w_mereka.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Mereka_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "minum": {
+      "file": "/motions/bisindo/w_minum.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Minum_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "pendek": {
+      "file": "/motions/bisindo/w_pendek.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Pendek_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "ramah": {
+      "file": "/motions/bisindo/w_ramah.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Ramah_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "sabar": {
+      "file": "/motions/bisindo/w_sabar.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Sabar_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "saya": {
+      "file": "/motions/bisindo/w_saya.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Saya_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "sedih": {
+      "file": "/motions/bisindo/w_sedih.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Sedih_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "selamat_malam": {
+      "file": "/motions/bisindo/w_selamat_malam.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Selamat Malam_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "selamat_pagi": {
+      "file": "/motions/bisindo/w_selamat_pagi.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Selamat Pagi_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "selamat_siang": {
+      "file": "/motions/bisindo/w_selamat_siang.json",
+      "duration": 0.75,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Selamat Siang_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "selamat_sore": {
+      "file": "/motions/bisindo/w_selamat_sore.json",
+      "duration": 0.792,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Selamat Sore_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "senang": {
+      "file": "/motions/bisindo/w_senang.json",
+      "duration": 0.75,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Senang_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "siapa": {
+      "file": "/motions/bisindo/w_siapa.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Siapa_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "terima_kasih": {
+      "file": "/motions/bisindo/w_terima_kasih.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Terima Kasih_001",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "tidur": {
+      "file": "/motions/bisindo/w_tidur.json",
+      "duration": 0.708,
+      "twoHanded": true,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Tidur_011",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    },
+    "tinggi": {
+      "file": "/motions/bisindo/w_tinggi.json",
+      "duration": 0.708,
+      "twoHanded": false,
+      "type": "word",
+      "sourceId": "BINUS-Mendeley:Tinggi_003",
+      "license": "CC BY 4.0 (Ramadhana, Ho, Luman & Sutoyo - BINUS University, Mendeley DOI:10.17632/yzhzkzbnmw.3)"
+    }
+  }
+}

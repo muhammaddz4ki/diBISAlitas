@@ -17,6 +17,7 @@
     "firebase": "^12.15.0",
     "framer-motion": "^12.42.2",
     "gifenc": "^1.0.3",
+    "kalidokit": "^1.1.5",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.21.0",
     "next": "16.2.9",

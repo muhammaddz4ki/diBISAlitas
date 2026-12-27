@@ -29,11 +29,15 @@ import {
   Palette,
   ChevronUp,
   ChevronDown,
-  Send
+  Send,
+  Globe
 } from "lucide-react";
 import { useTheme } from "@/lib/ThemeContext";
+import { useLanguage } from "@/lib/LanguageContext";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import Bisindo3DCharacter, { AvatarModelId } from "@/components/Bisindo3DCharacter";
+import type { SignLanguageMode } from "@/utils/rianSkeletalEngine";
+import { groupTokensByWord } from "@/utils/textToSignEngine";
 import { subscribeBisindoItems } from "@/lib/bisindoService";
 import { BisindoItem } from "@/lib/types";
 import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
@@ -100,6 +104,7 @@ export default function FloatingAccessibility() {
       pathname?.startsWith("/admin")
   );
   const { theme, setTheme, reduceMotion, setReduceMotion, highContrast, setHighContrast } = useTheme();
+  const { language: siteLanguage } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [fontSizeIndex, setFontSizeIndex] = useState(() => {
     if (typeof window === "undefined") return 0;
@@ -115,6 +120,9 @@ export default function FloatingAccessibility() {
   const [tooltipVisible, setTooltipVisible] = useState(false);
   const [hapticFeedback, setHapticFeedback] = useState(() => typeof window !== "undefined" && localStorage.getItem("a11y_haptic") === "1");
   const [bisindo3dOpen, setBisindo3dOpen] = useState(false);
+  const [signLang, setSignLang] = useState<SignLanguageMode>(siteLanguage === "en" ? "asl" : "bisindo");
+  const prevSiteLangRef = useRef<string>(siteLanguage);
+  const manualSignLangRef = useRef<boolean>(false);
   const [bisindoSign, setBisindoSign] = useState("salam");
   const [bisindoAutoPlay, setBisindoAutoPlay] = useState(true);
   const [bisindoInput, setBisindoInput] = useState("");
@@ -145,12 +153,42 @@ export default function FloatingAccessibility() {
     });
   }, []);
 
-  // Sequence Player untuk Text-to-Sign Rian POLMAN
+  // Sequence Player untuk Text-to-Sign Rian POLMAN (BISINDO & ASL)
   const sequencePlayer = useSignSequencePlayer({
     customDictionary: dbVocab,
     defaultSpeed: bisindoSpeed,
     enableTTS: false,
+    signLanguage: signLang,
   });
+
+  // Ikuti bahasa navbar (ID -> BISINDO, EN -> ASL) saat siteLanguage benar-benar berubah
+  useEffect(() => {
+    if (prevSiteLangRef.current === siteLanguage) return;
+    prevSiteLangRef.current = siteLanguage;
+    if (manualSignLangRef.current) return;
+    const autoLang: SignLanguageMode = siteLanguage === "en" ? "asl" : "bisindo";
+    if (autoLang !== signLang) {
+      setSignLang(autoLang);
+      sequencePlayer.setSignLanguage(autoLang);
+      if (sequencePlayer.sentence) {
+        sequencePlayer.loadSentence(sequencePlayer.sentence, autoLang);
+        if (sequencePlayer.isPlaying) {
+          setTimeout(() => sequencePlayer.play(), 40);
+        }
+      }
+    }
+  }, [siteLanguage, signLang, sequencePlayer]);
+
+  const wordGroups = React.useMemo(
+    () => groupTokensByWord(sequencePlayer.tokens),
+    [sequencePlayer.tokens]
+  );
+  const activeGroupIdx = React.useMemo(() => {
+    const idx = wordGroups.findIndex(
+      (g) => sequencePlayer.currentIndex >= g.firstIndex && sequencePlayer.currentIndex <= g.lastIndex
+    );
+    return idx >= 0 ? idx : 0;
+  }, [wordGroups, sequencePlayer.currentIndex]);
 
   const handleGlobalTranslate = useCallback(
     (text: string, autoOpen: boolean) => {
@@ -159,12 +197,12 @@ export default function FloatingAccessibility() {
         setBisindo3dOpen(true);
         setIsOpen(false);
       }
-      sequencePlayer.loadSentence(text);
+      sequencePlayer.loadSentence(text, signLang);
       setTimeout(() => {
         sequencePlayer.play();
       }, 80);
     },
-    [sequencePlayer]
+    [sequencePlayer, signLang]
   );
 
   const { pendingSelection, triggerPendingTranslation } = useGlobalSignSelection({
@@ -177,17 +215,24 @@ export default function FloatingAccessibility() {
     sequencePlayer.setPlaybackSpeed(bisindoSpeed);
   }, [bisindoSpeed, sequencePlayer]);
 
-  // Listener Event Global: Translasi Teks Kalimat / Kata dari Landing Page
+  // Listener Event Global: Translasi Teks Kalimat / Kata dari Landing Page / Developer Docs
   useEffect(() => {
     const handleTranslateEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<{ text: string }>;
+      const customEvent = e as CustomEvent<{ text: string; lang?: SignLanguageMode }>;
       const text = customEvent.detail?.text;
       if (!text || !text.trim()) return;
+
+      const reqLang: SignLanguageMode =
+        customEvent.detail?.lang === "asl" ? "asl" : signLang;
+      if (customEvent.detail?.lang === "asl" || customEvent.detail?.lang === "bisindo") {
+        setSignLang(customEvent.detail.lang);
+        sequencePlayer.setSignLanguage(customEvent.detail.lang);
+      }
 
       setBisindo3dOpen(true);
       setIsOpen(false);
 
-      sequencePlayer.loadSentence(text);
+      sequencePlayer.loadSentence(text, reqLang);
       setTimeout(() => {
         sequencePlayer.play();
       }, 100);
@@ -197,7 +242,7 @@ export default function FloatingAccessibility() {
     return () => {
       window.removeEventListener("dibisalitas:translate-sign", handleTranslateEvent);
     };
-  }, [sequencePlayer]);
+  }, [sequencePlayer, signLang]);
 
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -389,17 +434,39 @@ export default function FloatingAccessibility() {
     { word: "C", sign: "C" },
   ];
 
+  const ASL_VOCAB = [
+    { word: "Hello", sign: "hello" },
+    { word: "Thank You", sign: "thank_you" },
+    { word: "Help", sign: "help" },
+    { word: "Please", sign: "please" },
+    { word: "Yes", sign: "yes" },
+    { word: "No", sign: "no" },
+    { word: "Sorry", sign: "sorry" },
+    { word: "Deaf", sign: "deaf" },
+    { word: "Emergency", sign: "emergency" },
+    { word: "Good", sign: "good" },
+    { word: "A", sign: "A" },
+    { word: "B", sign: "B" },
+    { word: "C", sign: "C" },
+  ];
+
   const activeVocabList = React.useMemo(() => {
+    if (signLang === "asl") {
+      return ASL_VOCAB;
+    }
     if (dbVocab.length > 0) {
       return dbVocab.map((v) => ({ word: v.word, sign: v.id }));
     }
     return BISINDO_VOCAB;
-  }, [dbVocab]);
+  }, [dbVocab, signLang]);
 
   const cycleSpeed = () => {
-    const speeds = [0.75, 1.0, 1.5, 2.0];
-    const nextIdx = (speeds.indexOf(bisindoSpeed) + 1) % speeds.length;
-    setBisindoSpeed(speeds[nextIdx]);
+    const speeds = [0.5, 0.75, 1.0, 1.5, 2.0];
+    const curIdx = speeds.indexOf(bisindoSpeed);
+    const nextIdx = (curIdx >= 0 ? curIdx + 1 : 2) % speeds.length;
+    const newSpeed = speeds[nextIdx];
+    setBisindoSpeed(newSpeed);
+    sequencePlayer.setPlaybackSpeed(newSpeed);
   };
 
   const handleBisindoWordClick = (sign: string) => {
@@ -410,7 +477,7 @@ export default function FloatingAccessibility() {
 
   const handleBisindoTextSubmit = () => {
     if (!bisindoInput.trim()) return;
-    sequencePlayer.loadSentence(bisindoInput);
+    sequencePlayer.loadSentence(bisindoInput, signLang);
     setTimeout(() => {
       sequencePlayer.play();
     }, 50);
@@ -634,13 +701,24 @@ export default function FloatingAccessibility() {
               <X className="w-5 h-5 stroke-[2.5]" />
             </button>
 
-            {/* Top Right Character Badge - 100% Eksklusif Rian POLMAN 3D (Tanpa Emotikon) */}
+            {/* Top Right Character Badge + BISINDO / ASL Language Switcher */}
             <div className="absolute top-4 right-4 z-40 flex items-center gap-1.5">
-              {sequencePlayer.tokens.length > 0 && (
-                <span className="px-2 py-1 rounded-full bg-white/90 backdrop-blur-md shadow-xs text-[10px] font-bold text-[#1B9981] border border-white/80">
-                  {sequencePlayer.glossSource === "ollama" ? "Gloss AI" : "Lokal"}
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  manualSignLangRef.current = true;
+                  const nextLang: SignLanguageMode = signLang === "bisindo" ? "asl" : "bisindo";
+                  setSignLang(nextLang);
+                  sequencePlayer.stop();
+                  sequencePlayer.setSignLanguage(nextLang);
+                  setBisindoSign(nextLang === "asl" ? "hello" : "salam");
+                }}
+                title={signLang === "bisindo" ? "Switch to International ASL (CC0 Mocap)" : "Kembali ke BISINDO (Indonesia)"}
+                className="px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[10px] font-black text-slate-700 hover:bg-[#1B9981] hover:text-white transition-all flex items-center gap-1 border border-white/80 cursor-pointer"
+              >
+                <Globe className="w-3 h-3 text-[#1B9981]" />
+                <span>{signLang === "asl" ? "ASL" : "BISINDO"}</span>
+              </button>
               <div className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-sm text-[11px] font-bold text-slate-700 flex items-center gap-1.5 border border-white/80">
                 <span className="w-2 h-2 rounded-full bg-[#1B9981] animate-pulse" />
                 <span>Rian (POLMAN)</span>
@@ -656,7 +734,16 @@ export default function FloatingAccessibility() {
                     ? sequencePlayer.currentToken.poseKey || sequencePlayer.currentToken.displayWord || sequencePlayer.currentToken.rawText
                     : bisindoSign
                 }
+                nextSign={sequencePlayer.nextPoseKey}
+                loop={sequencePlayer.tokens.length > 0 ? !sequencePlayer.isPlaying : bisindoAutoPlay}
+                signLanguage={signLang}
                 sentenceType={sequencePlayer.sentenceType}
+                sentenceTokens={sequencePlayer.tokens}
+                sentenceSequenceId={sequencePlayer.sequenceId}
+                seekTrigger={sequencePlayer.seekTrigger}
+                onSentenceTokenChange={sequencePlayer.syncExternalStep}
+                onSentenceComplete={sequencePlayer.completeExternalSequence}
+                on3DClockStateChange={sequencePlayer.setExternalClockActive}
                 speed={bisindoSpeed}
                 avatarModel={avatarModel}
                 jacketColor={jacketColor}
@@ -669,48 +756,43 @@ export default function FloatingAccessibility() {
               />
             </div>
 
-            {/* Floating Controls Overlay at Bottom (EXACTLY like user reference photo!) */}
+            {/* Floating Controls Overlay at Bottom */}
             <div className="absolute bottom-4 left-0 right-0 z-40 px-4 flex flex-col items-center gap-2">
-              {/* Subtitle Badge at Top Center (Current Sign Word or Sequence Text - Tanpa Emotikon) */}
-            
-              <motion.div
-                key={
-                  sequencePlayer.tokens.length > 0
-                    ? `${sequencePlayer.currentIndex}-${sequencePlayer.activeFrameUrl}`
-                    : bisindoSign
-                }
-                initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[270px] text-center notranslate" translate="no"
+              {/* Kotak subtitle diam stabil (bebas kedip/loncat antar kata & huruf), teks di dalamnya berubah halus */}
+              <div
+                className="px-4 py-1.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-white/80 text-slate-800 text-xs font-bold flex items-center justify-center max-w-[275px] text-center notranslate"
+                translate="no"
               >
                 <span className="truncate flex items-center gap-1">
                   {sequencePlayer.tokens.length > 0 ? (
                     sequencePlayer.isFinished ? (
-                      `Selesai: "${sequencePlayer.sentence.slice(0, 24)}${sequencePlayer.sentence.length > 24 ? "..." : ""}"`
+                      `${signLang === "asl" ? "Completed" : "Selesai"}: "${sequencePlayer.sentence.slice(0, 26)}${sequencePlayer.sentence.length > 26 ? "..." : ""}"`
                     ) : sequencePlayer.currentToken?.type === "fingerspelling" &&
                       (sequencePlayer.currentToken.totalLetters ?? 0) > 1 ? (
                       <>
-                        <span className="text-[10px] uppercase text-slate-400 mr-1">Eja:</span>
+                        <span className="text-[10px] uppercase text-slate-400 mr-1">
+                          {signLang === "asl" ? "Spell:" : "Eja:"}
+                        </span>
                         {sequencePlayer.currentToken.displayWord
                           .toUpperCase()
                           .split("")
                           .map((ch, idx) => (
                             <span
                               key={`${ch}-${idx}`}
-                              className={
+                              className={`transition-colors duration-150 ${
                                 idx === sequencePlayer.currentToken?.letterIndex
                                   ? "text-[#1B9981] font-black underline underline-offset-2"
                                   : "text-slate-400 font-medium"
-                              }
+                              }`}
                             >
                               {ch}
                             </span>
                           ))}
                       </>
-                    ) : sequencePlayer.currentToken && sequencePlayer.currentToken.displayWord ? (
-                      sequencePlayer.currentToken.displayWord
                     ) : (
-                      sequencePlayer.currentToken?.rawText || sequencePlayer.sentence
+                      sequencePlayer.currentToken?.displayWord ||
+                      sequencePlayer.currentToken?.rawText ||
+                      sequencePlayer.sentence
                     )
                   ) : (
                     SIGN_LABELS[bisindoSign]?.label ||
@@ -718,33 +800,34 @@ export default function FloatingAccessibility() {
                     bisindoSign
                   )}
                 </span>
-              </motion.div>
+              </div>
 
-              {/* Sequence Progress Bar & Word Counter */}
-              {sequencePlayer.tokens.length > 1 && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="flex flex-col items-center gap-1 w-full max-w-[240px]"
-                >
+              {/* Progress Bar & Counter hanya muncul bila kalimat terdiri lebih dari 1 kata tanda */}
+              {wordGroups.length > 1 && (
+                <div className="flex flex-col items-center gap-1 w-full max-w-[240px]">
                   <div className="w-full h-1 bg-black/10 rounded-full overflow-hidden">
-                    <motion.div
-                      className="h-full bg-[#40b59f] rounded-full"
-                      animate={{ width: `${sequencePlayer.progress}%` }}
-                      transition={{ ease: "linear" }}
+                    <div
+                      className="h-full bg-[#40b59f] rounded-full transition-all duration-300 ease-out"
+                      style={{ width: `${sequencePlayer.progress}%` }}
                     />
                   </div>
-                  <span className="text-[10px] font-bold text-slate-600 bg-white/90 px-2 py-0.5 rounded-full shadow-xs">
-                    {Math.min(sequencePlayer.currentIndex + 1, sequencePlayer.tokens.length)} / {sequencePlayer.tokens.length} kata
+                  <span className="text-[10px] font-bold text-slate-600 bg-white/90 px-2.5 py-0.5 rounded-full shadow-xs notranslate" translate="no">
+                    {signLang === "asl"
+                      ? `${activeGroupIdx + 1} / ${wordGroups.length} signs`
+                      : `${activeGroupIdx + 1} / ${wordGroups.length} kata`}
                   </span>
-                </motion.div>
+                </div>
               )}
             
 
             {/* White Frosted Glass Pill with 3 Teal Buttons */}
-              <div className="w-full max-w-[275px] bg-white/88 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-white/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] flex items-center justify-around">
+              <div
+                className="w-full max-w-[275px] bg-white/88 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-white/90 shadow-[0_8px_30px_rgba(0,0,0,0.12)] flex items-center justify-around notranslate"
+                translate="no"
+              >
                 {/* 1. Pause/Play/Replay Button */}
                 <button
+                  type="button"
                   onClick={() => {
                     if (sequencePlayer.tokens.length > 0) {
                       if (sequencePlayer.isFinished) {
@@ -761,10 +844,10 @@ export default function FloatingAccessibility() {
                   className="w-11 h-11 rounded-full bg-[#40b59f] hover:bg-[#349e89] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 cursor-pointer"
                   title={
                     sequencePlayer.isPlaying
-                      ? "Jeda Animasi"
+                      ? signLang === "asl" ? "Pause Animation" : "Jeda Animasi"
                       : sequencePlayer.isFinished
-                      ? "Putar Ulang Sekuens"
-                      : "Lanjutkan Animasi"
+                      ? signLang === "asl" ? "Replay Sequence" : "Putar Ulang Sekuens"
+                      : signLang === "asl" ? "Play Animation" : "Lanjutkan Animasi"
                   }
                   aria-label="Pause or Play"
                 >
@@ -777,32 +860,41 @@ export default function FloatingAccessibility() {
 
                 {/* 2. Stop / Reset Button */}
                 <button
+                  type="button"
                   onClick={() => {
                     sequencePlayer.stop();
                     setBisindoAutoPlay(false);
                     setBisindoSign("salam");
                   }}
                   className="w-11 h-11 rounded-full bg-[#40b59f] hover:bg-[#349e89] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 cursor-pointer"
-                  title="Hentikan / Pose Salam"
+                  title={signLang === "asl" ? "Stop / Neutral Pose" : "Hentikan / Pose Salam"}
                   aria-label="Stop"
                 >
                   <Square className="w-4 h-4 fill-white stroke-none rounded-sm" />
                 </button>
 
-                {/* 3. Speed Badge Button */}
+                {/* 3. Speed Badge Button (notranslate agar Edge/Google Translate tidak membekukan teks "1x") */}
                 <button
-                  onClick={() => {
-                    const speeds = [0.75, 1.0, 1.5, 2.0];
-                    const nextIdx = (speeds.indexOf(bisindoSpeed) + 1) % speeds.length;
-                    const newSpeed = speeds[nextIdx];
-                    setBisindoSpeed(newSpeed);
-                    sequencePlayer.setPlaybackSpeed(newSpeed);
-                  }}
-                  className="w-11 h-11 rounded-full bg-[#40b59f] hover:bg-[#349e89] text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 font-bold text-xs cursor-pointer"
-                  title="Atur Kecepatan Gerak"
-                  aria-label="Speed"
+                  type="button"
+                  onClick={cycleSpeed}
+                  className={`w-11 h-11 rounded-full text-white flex items-center justify-center border-2 border-white shadow-md transition-all active:scale-90 font-extrabold text-xs tabular-nums cursor-pointer notranslate ${
+                    bisindoSpeed === 1.0
+                      ? "bg-[#40b59f] hover:bg-[#349e89]"
+                      : bisindoSpeed < 1.0
+                      ? "bg-sky-600 hover:bg-sky-700"
+                      : "bg-emerald-700 hover:bg-emerald-800"
+                  }`}
+                  translate="no"
+                  title={
+                    signLang === "asl"
+                      ? `Playback Speed: ${bisindoSpeed}x (Click to switch 0.5x - 2x)`
+                      : `Kecepatan Gerak: ${bisindoSpeed}x (Klik untuk ubah 0.5x - 2x)`
+                  }
+                  aria-label={`Speed ${bisindoSpeed}x`}
                 >
-                  {bisindoSpeed}x
+                  <span translate="no" className="notranslate pointer-events-none">
+                    {`${bisindoSpeed}x`}
+                  </span>
                 </button>
               </div>
 
@@ -811,7 +903,15 @@ export default function FloatingAccessibility() {
                 onClick={() => setShowWordDrawer(!showWordDrawer)}
                 className="px-3 py-1 rounded-full bg-white/90 backdrop-blur-sm text-[10px] font-semibold text-slate-700 shadow-sm border border-white/70 flex items-center gap-1 hover:bg-white transition-all cursor-pointer"
               >
-                <span>{showWordDrawer ? "Tutup Pilihan Kata" : "Pilihan Kata & Teks"}</span>
+                <span>
+                  {showWordDrawer
+                    ? signLang === "asl"
+                      ? "Close Drawer"
+                      : "Tutup Pilihan Kata"
+                    : signLang === "asl"
+                    ? "ASL Words & Text"
+                    : "Pilihan Kata & Teks"}
+                </span>
                 {showWordDrawer ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
               </button>
 
@@ -831,7 +931,7 @@ export default function FloatingAccessibility() {
                         value={bisindoInput}
                         onChange={(e) => setBisindoInput(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleBisindoTextSubmit()}
-                        placeholder="Ketik teks untuk dieja..."
+                        placeholder={signLang === "asl" ? "Type English text for ASL..." : "Ketik teks untuk dieja..."}
                         className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3db59b]"
                       />
                       <button
@@ -882,7 +982,7 @@ export default function FloatingAccessibility() {
             className="fixed z-[9999] px-3.5 py-2 rounded-full bg-[#1B9981] hover:bg-[#15806c] text-white text-xs font-bold shadow-[0_8px_24px_rgba(27,153,129,0.45)] border border-white/30 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform hover:scale-105 active:scale-95"
           >
             <Hand className="w-3.5 h-3.5 shrink-0" />
-            <span>Terjemahkan BISINDO</span>
+            <span>{signLang === "asl" ? "Translate ASL" : "Terjemahkan BISINDO"}</span>
           </button>,
           document.body
         )}

@@ -37,6 +37,12 @@
     autoOpen: (currentScript && currentScript.getAttribute("data-auto-open")) === "true",
     selectionHelper: (currentScript && currentScript.getAttribute("data-selection-helper")) !== "false",
     initialText: (currentScript && currentScript.getAttribute("data-text")) || "",
+    signLang:
+      ((currentScript &&
+        (currentScript.getAttribute("data-sign-lang") || currentScript.getAttribute("data-lang"))) ||
+        "bisindo").toLowerCase() === "asl"
+        ? "asl"
+        : "bisindo",
   };
 
   // State Internal Widget
@@ -281,7 +287,7 @@
   iframe.className = "dibisa-iframe";
   iframe.title = "diBISAlitas 3D Rian POLMAN";
   iframe.setAttribute("allow", "autoplay; microphone");
-  iframe.src = `${CONFIG.server}/embed/rian`;
+  iframe.src = `${CONFIG.server}/embed/rian?lang=${encodeURIComponent(CONFIG.signLang)}`;
 
   popover.appendChild(iframe);
 
@@ -388,7 +394,7 @@
   fab.addEventListener("click", toggleWidget);
 
   // 7. Terjemahkan Teks ke Isyarat Secara Programmatic
-  function translateText(text) {
+  function translateText(text, lang) {
     if (!text || !text.trim()) return;
     const cleanText = text.trim();
     openWidget();
@@ -397,6 +403,7 @@
       type: "DIBISA_TRANSLATE",
       action: "translate",
       text: cleanText,
+      lang: lang || undefined,
     };
 
     if (state.isIframeReady) {
@@ -576,6 +583,9 @@
     },
     setSpeed: function (spd) {
       postToIframe({ type: "SET_SPEED", speed: spd });
+    },
+    setSignLanguage: function (lang) {
+      postToIframe({ type: "SET_SIGN_LANGUAGE", lang: lang });
     },
     on: function (eventName, callback) {
       if (!state.listeners[eventName]) {

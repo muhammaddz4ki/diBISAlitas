@@ -925,8 +925,13 @@ export default function StudioIsyaratPage() {
                     <div className="w-44 h-56 relative z-10 flex items-center justify-center">
                       <Bisindo3DCharacter
                         isAnimating={true}
-                        customImage={pipelineState.compiledGifUrl || pipelineState.targetAsset3dUrl}
+                        customImage={
+                          pipelineState.compiledGifUrl?.startsWith("data:image/gif")
+                            ? pipelineState.compiledGifUrl
+                            : undefined
+                        }
                         currentSign={pipelineState.targetPoseKey || "salam"}
+                        loop={true}
                         speed={1.0}
                         avatarModel="rian"
                       />
@@ -1645,7 +1650,7 @@ export default function StudioIsyaratPage() {
                 const preset = GESTURE_PRESETS[preview3DItem.poseKey || ""] || mapGestureTo3DAsset(preview3DItem.word);
                 const activeAvatarUrl = preview3DItem.asset3dUrl?.startsWith("data:image/gif")
                   ? preview3DItem.asset3dUrl
-                  : preset.asset3dUrl;
+                  : undefined;
 
                 return (
                   <>
@@ -1679,6 +1684,7 @@ export default function StudioIsyaratPage() {
                           isAnimating={true}
                           customImage={activeAvatarUrl}
                           currentSign={preset.key}
+                          loop={true}
                           speed={1.0}
                           avatarModel="rian"
                         />

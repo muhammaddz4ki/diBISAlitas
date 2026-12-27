@@ -1430,23 +1430,26 @@ export default function LandingPage() {
         return;
       }
 
-      // 3. Ekstraksi teks dari elemen yang diklik (heading, paragraph, list, badge, span)
-      const textEl = target.closest(
-        "h1, h2, h3, h4, h5, h6, p, li, span, blockquote, dt, dd, b, strong, em"
+      // 3. Ekstraksi kalimat utuh dari blok teks terdekat (utamakan h1-h6, p, li, blockquote daripada span potongan kata)
+      const blockEl = target.closest(
+        "h1, h2, h3, h4, h5, h6, p, li, blockquote, dt, dd"
       ) as HTMLElement | null;
+      const textEl =
+        blockEl ||
+        (target.closest("span, b, strong, em") as HTMLElement | null);
 
       if (!textEl) return;
 
-      const fullText = (textEl.textContent || "").trim();
+      const fullText = (textEl.textContent || "").replace(/\s+/g, " ").trim();
       if (!fullText) return;
 
       let textToSend = fullText;
 
-      // Jika teks elemen ringkas (misal judul / button text / badge <= 60 karakter), gunakan seluruhnya
-      if (fullText.length <= 60) {
+      // Jika judul / kalimat blok <= 140 karakter, kirim seluruh kalimat utuh agar Rian memperagakan per kalimat
+      if (fullText.length <= 140) {
         textToSend = fullText;
       } else {
-        // Jika paragraf panjang, coba deteksi kata yang tepat berada di bawah kursor
+        // Jika paragraf panjang, cari satu kalimat lengkap yang memuat posisi klik
         let clickedWord = "";
         const doc = document as any;
         if (doc.caretRangeFromPoint) {
@@ -1465,18 +1468,12 @@ export default function LandingPage() {
         }
 
         if (clickedWord && clickedWord.length > 1) {
-          // Cari kalimat yang memuat kata tersebut
           const sentences = fullText.split(/(?<=[.?!])\s+/);
           const match = sentences.find((s) => s.includes(clickedWord));
-          if (match && match.length <= 80) {
-            textToSend = match.trim();
-          } else {
-            textToSend = clickedWord;
-          }
+          textToSend = (match || sentences[0] || fullText).slice(0, 140).trim();
         } else {
-          // Ambil kalimat pertama saja agar durasi peragaan pas
           const firstSentence = fullText.split(/(?<=[.?!])\s+/)[0];
-          textToSend = (firstSentence || fullText).slice(0, 70).trim();
+          textToSend = (firstSentence || fullText).slice(0, 120).trim();
         }
       }
 

@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Bisindo3DCharacter from "./Bisindo3DCharacter";
+import { useSignSequencePlayer } from "@/hooks/useSignSequencePlayer";
+import type { SignLanguageMode } from "@/utils/rianSkeletalEngine";
 
 interface FloatingBisindo3DProps {
   position?: "bottom-right" | "bottom-left";
@@ -21,44 +23,51 @@ const BISINDO_VOCAB = [
   { word: "E", sign: "E", desc: "Huruf E" },
 ];
 
+const ASL_VOCAB = [
+  { word: "Hello", sign: "hello", desc: "International ASL greeting" },
+  { word: "Thank You", sign: "thank_you", desc: "ASL gratitude" },
+  { word: "Help", sign: "help", desc: "Request assistance" },
+  { word: "Please", sign: "please", desc: "Polite request" },
+  { word: "Yes", sign: "yes", desc: "Affirmation" },
+  { word: "No", sign: "no", desc: "Negation" },
+  { word: "Emergency", sign: "emergency", desc: "Urgent assistance" },
+  { word: "A", sign: "A", desc: "ASL letter A" },
+  { word: "B", sign: "B", desc: "ASL letter B" },
+  { word: "C", sign: "C", desc: "ASL letter C" },
+];
+
 export default function FloatingBisindo3D({ position = "bottom-right" }: FloatingBisindo3DProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
-  const [currentSign, setCurrentSign] = useState("idle");
+  const [signLang, setSignLang] = useState<SignLanguageMode>("bisindo");
+  const [currentSign, setCurrentSign] = useState("salam");
   const [isAutoPlay, setIsAutoPlay] = useState(true);
   const [inputText, setInputText] = useState("");
   const [speed, setSpeed] = useState(1.0);
   const [showSpeedControl, setShowSpeedControl] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const sequencePlayer = useSignSequencePlayer({
+    defaultSpeed: speed,
+    enableTTS: false,
+    signLanguage: signLang,
+  });
+
   const positionClass = position === "bottom-right" ? "right-4 sm:right-6" : "left-4 sm:left-6";
 
   const handleWordClick = (sign: string) => {
-    setIsAutoPlay(false);
+    sequencePlayer.stop();
+    setIsAutoPlay(true);
     setCurrentSign(sign);
-    setTimeout(() => setCurrentSign("idle"), 1500);
   };
 
   const handleTextSubmit = () => {
     if (!inputText.trim()) return;
     setIsAutoPlay(false);
-    // Simulate translating text to signs letter by letter
-    const letters = inputText.toUpperCase().split("");
-    let i = 0;
-    const playNext = () => {
-      if (i < letters.length) {
-        const letter = letters[i];
-        if (letter in { A: 1, B: 1, C: 1, D: 1, E: 1 }) {
-          setCurrentSign(letter);
-        }
-        i++;
-        setTimeout(playNext, 1000 / speed);
-      } else {
-        setCurrentSign("idle");
-        setIsAutoPlay(true);
-      }
-    };
-    playNext();
+    sequencePlayer.loadSentence(inputText.trim(), signLang);
+    setTimeout(() => {
+      sequencePlayer.play();
+    }, 60);
     setInputText("");
   };
 
@@ -138,11 +147,28 @@ export default function FloatingBisindo3D({ position = "bottom-right" }: Floatin
                   </svg>
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold leading-tight">BISINDO 3D API</h3>
-                  <p className="text-[10px] font-medium text-white/70">Bahasa Isyarat Indonesia</p>
+                  <h3 className="text-sm font-bold leading-tight">
+                    {signLang === "asl" ? "ASL 3D International" : "BISINDO 3D API"}
+                  </h3>
+                  <p className="text-[10px] font-medium text-white/70">
+                    {signLang === "asl" ? "American Sign Language (CC0 Mocap)" : "Bahasa Isyarat Indonesia"}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-1">
+                <button
+                  onClick={() => {
+                    const nextLang: SignLanguageMode = signLang === "bisindo" ? "asl" : "bisindo";
+                    setSignLang(nextLang);
+                    sequencePlayer.stop();
+                    sequencePlayer.setSignLanguage(nextLang);
+                    setCurrentSign(nextLang === "asl" ? "hello" : "salam");
+                  }}
+                  className="px-2 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[10px] font-black tracking-wide transition-colors cursor-pointer"
+                  title="Switch BISINDO / ASL"
+                >
+                  {signLang === "asl" ? "ASL" : "ID"}
+                </button>
                 <button
                   onClick={() => setIsMinimized(!isMinimized)}
                   className="w-7 h-7 rounded-md hover:bg-white/20 flex items-center justify-center transition-colors"
@@ -191,8 +217,29 @@ export default function FloatingBisindo3D({ position = "bottom-right" }: Floatin
                     <div className="absolute w-32 h-32 bg-[#1B9981]/10 dark:bg-[#00D4AA]/15 rounded-full blur-3xl" />
                     
                     <Bisindo3DCharacter
-                      isAnimating={isAutoPlay}
-                      currentSign={currentSign}
+                      isAnimating={sequencePlayer.isPlaying || isAutoPlay}
+                      currentSign={
+                        sequencePlayer.tokens.length > 0 && sequencePlayer.currentToken
+                          ? sequencePlayer.currentToken.poseKey || sequencePlayer.currentToken.displayWord || sequencePlayer.currentToken.rawText
+                          : currentSign
+                      }
+                      nextSign={sequencePlayer.nextPoseKey}
+                      loop={sequencePlayer.tokens.length > 0 ? !sequencePlayer.isPlaying : isAutoPlay}
+                      signLanguage={signLang}
+                      sentenceType={sequencePlayer.sentenceType}
+                      sentenceTokens={sequencePlayer.tokens}
+                      sentenceSequenceId={sequencePlayer.sequenceId}
+                      seekTrigger={sequencePlayer.seekTrigger}
+                      onSentenceTokenChange={sequencePlayer.syncExternalStep}
+                      onSentenceComplete={sequencePlayer.completeExternalSequence}
+                      on3DClockStateChange={sequencePlayer.setExternalClockActive}
+                      speed={speed}
+                      activeFrameUrl={
+                        sequencePlayer.tokens.length > 0
+                          ? sequencePlayer.activeFrameUrl
+                          : undefined
+                      }
+                      highlightText={sequencePlayer.currentToken?.displayWord || sequencePlayer.currentToken?.rawText}
                       size="md"
                     />
 
@@ -280,10 +327,10 @@ export default function FloatingBisindo3D({ position = "bottom-right" }: Floatin
                   {/* Quick Sign Vocabulary */}
                   <div className="px-4 pb-3">
                     <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
-                      Kosakata Cepat
+                      {signLang === "asl" ? "Quick ASL Vocabulary" : "Kosakata Cepat"}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {BISINDO_VOCAB.map((item) => (
+                      {(signLang === "asl" ? ASL_VOCAB : BISINDO_VOCAB).map((item) => (
                         <button
                           key={item.sign}
                           onClick={() => handleWordClick(item.sign)}

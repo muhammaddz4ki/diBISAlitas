@@ -7,19 +7,29 @@ import {
   resolveBisindoSequenceAsync,
   BisindoSentenceType,
   BisindoGlossSource,
+  type SignLanguageMode,
 } from "@/utils/textToSignEngine";
+import { fetchAslMocapClip, getAslClipUrl } from "@/utils/aslDictionary";
+import { warmAllDynamicManifests } from "@/utils/mocapManifestRegistry";
 import { BisindoItem } from "@/lib/types";
 
 interface UseSignSequencePlayerOptions {
   customDictionary?: BisindoItem[];
   defaultSpeed?: number;
   enableTTS?: boolean;
+  signLanguage?: SignLanguageMode;
 }
 
 export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}) {
-  const { customDictionary = [], defaultSpeed = 1.0, enableTTS: initialTTS = true } = options;
+  const {
+    customDictionary = [],
+    defaultSpeed = 1.0,
+    enableTTS: initialTTS = true,
+    signLanguage: initialSignLanguage = "bisindo",
+  } = options;
 
   const [sentence, setSentence] = useState<string>("");
+  const [signLanguage, setSignLanguage] = useState<SignLanguageMode>(initialSignLanguage);
   const [tokens, setTokens] = useState<SignToken[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
   const [activeFrameIndex, setActiveFrameIndex] = useState<number>(0);
@@ -31,6 +41,8 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
   const [enableTTS, setEnableTTS] = useState<boolean>(initialTTS);
   const [sentenceType, setSentenceType] = useState<BisindoSentenceType>("statement");
   const [glossSource, setGlossSource] = useState<BisindoGlossSource>("local");
+  const [sequenceId, setSequenceId] = useState<number>(0);
+  const [seekTrigger, setSeekTrigger] = useState<{ index: number; nonce: number } | null>(null);
 
   // Refs untuk sinkronisasi timer tanpa stale closures
   const tokensRef = useRef<SignToken[]>([]);
@@ -39,6 +51,8 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
   const isPausedRef = useRef<boolean>(false);
   const speedRef = useRef<number>(playbackSpeed);
   const enableTTSRef = useRef<boolean>(enableTTS);
+  const signLanguageRef = useRef<SignLanguageMode>(signLanguage);
+  const externalClockRef = useRef<boolean>(false);
 
   const tokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -70,6 +84,25 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     enableTTSRef.current = enableTTS;
   }, [enableTTS]);
 
+  useEffect(() => {
+    signLanguageRef.current = signLanguage;
+  }, [signLanguage]);
+
+  useEffect(() => {
+    setSignLanguage(initialSignLanguage);
+    signLanguageRef.current = initialSignLanguage;
+  }, [initialSignLanguage]);
+
+  useEffect(() => {
+    warmAllDynamicManifests();
+  }, []);
+
+  const updatePlaybackSpeed = useCallback((nextSpeed: number) => {
+    const clamped = Number.isFinite(nextSpeed) && nextSpeed > 0 ? nextSpeed : 1.0;
+    speedRef.current = clamped;
+    setPlaybackSpeed(clamped);
+  }, []);
+
   // Bersihkan semua timer
   const clearTimers = useCallback(() => {
     if (tokenTimerRef.current) {
@@ -88,12 +121,15 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(textToSpeak);
-      utterance.lang = "id-ID";
+      const isAsl = signLanguageRef.current === "asl";
+      utterance.lang = isAsl ? "en-US" : "id-ID";
       utterance.rate = Math.min(1.4, Math.max(0.7, 0.95 * speedRef.current));
-      
+
       const voices = window.speechSynthesis.getVoices();
-      const idVoice = voices.find((v) => v.lang.toLowerCase().includes("id"));
-      if (idVoice) utterance.voice = idVoice;
+      const preferredVoice = voices.find((v) =>
+        v.lang.toLowerCase().includes(isAsl ? "en" : "id")
+      );
+      if (preferredVoice) utterance.voice = preferredVoice;
 
       window.speechSynthesis.speak(utterance);
     } catch {
@@ -125,7 +161,8 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
       // Sebutkan kata utuh saat mengeja huruf pertama agar terdengar natural
       if (token.letterIndex === 0 && !spokenWordsRef.current.has(token.displayWord)) {
         spokenWordsRef.current.add(token.displayWord);
-        speakText(`Mengeja: ${token.displayWord}`);
+        const prefix = signLanguageRef.current === "asl" ? "Spelling" : "Mengeja";
+        speakText(`${prefix}: ${token.displayWord}`);
       }
     }
 
@@ -136,36 +173,71 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
 
     setActiveFrameUrl(frames[0]);
 
-    // 3. Animasi Mikro-Frame (Jika token memiliki beberapa frame animasi)
-    const effectiveDuration = token.durationMs / speedRef.current;
-    if (frames.length > 1) {
-      const frameDuration = effectiveDuration / frames.length;
-      let fIndex = 0;
+    // 3 & 4. Timer JS hanya dijalankan jika clock 3D WebGL tidak mengambil alih timeline kalimat
+    if (!externalClockRef.current) {
+      const effectiveDuration = token.durationMs / speedRef.current;
+      if (frames.length > 1) {
+        const frameDuration = effectiveDuration / frames.length;
+        let fIndex = 0;
 
-      frameIntervalRef.current = setInterval(() => {
-        fIndex++;
-        if (fIndex < frames.length) {
-          setActiveFrameIndex(fIndex);
-          setActiveFrameUrl(frames[fIndex]);
-        } else {
-          if (frameIntervalRef.current) {
-            clearInterval(frameIntervalRef.current);
-            frameIntervalRef.current = null;
+        frameIntervalRef.current = setInterval(() => {
+          fIndex++;
+          if (fIndex < frames.length) {
+            setActiveFrameIndex(fIndex);
+            setActiveFrameUrl(frames[fIndex]);
+          } else {
+            if (frameIntervalRef.current) {
+              clearInterval(frameIntervalRef.current);
+              frameIntervalRef.current = null;
+            }
           }
-        }
-      }, frameDuration);
-    }
-
-    // 4. Jadwalkan Transisi ke Token Berikutnya
-    tokenTimerRef.current = setTimeout(() => {
-      if (isPlayingRef.current && !isPausedRef.current) {
-        executeToken(index + 1);
+        }, frameDuration);
       }
-    }, effectiveDuration);
+
+      tokenTimerRef.current = setTimeout(() => {
+        if (isPlayingRef.current && !isPausedRef.current) {
+          executeToken(index + 1);
+        }
+      }, effectiveDuration);
+    }
   }, [clearTimers, speakText]);
 
-  // Memuat kalimat baru ke dalam antrean (Instan lokal + upgrade async via Ollama Cloud Glossing)
-  const loadSentence = useCallback((newSentence: string) => {
+  const setExternalClockActive = useCallback((active: boolean) => {
+    externalClockRef.current = active;
+    if (active) {
+      clearTimers();
+    }
+  }, [clearTimers]);
+
+  const syncExternalStep = useCallback((index: number) => {
+    const currentTokens = tokensRef.current;
+    if (index < 0 || index >= currentTokens.length) return;
+    const token = currentTokens[index];
+    setCurrentIndex(index);
+    setActiveFrameIndex(0);
+    setActiveFrameUrl(token.animationFrames?.[0] || token.assetUrl);
+
+    if (token.type === "gesture") {
+      speakText(token.displayWord || token.rawText);
+    } else if (token.type === "fingerspelling") {
+      if (token.letterIndex === 0 && !spokenWordsRef.current.has(token.displayWord)) {
+        spokenWordsRef.current.add(token.displayWord);
+        const prefix = signLanguageRef.current === "asl" ? "Spelling" : "Mengeja";
+        speakText(`${prefix}: ${token.displayWord}`);
+      }
+    }
+  }, [speakText]);
+
+  const completeExternalSequence = useCallback(() => {
+    clearTimers();
+    setIsPlaying(false);
+    setIsPaused(false);
+    setIsFinished(true);
+    setActiveFrameUrl("/avatars/rian_neutral.jpg");
+  }, [clearTimers]);
+
+  // Memuat kalimat baru ke dalam antrean (Instan lokal + prefetch CC0 ASL + upgrade async Cloud Glossing)
+  const loadSentence = useCallback((newSentence: string, overrideLang?: SignLanguageMode) => {
     clearTimers();
     spokenWordsRef.current.clear();
 
@@ -174,7 +246,21 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
       abortControllerRef.current = null;
     }
 
-    const parsedTokens = parseTextToSignQueue(newSentence, customDictionary);
+    const activeLang = overrideLang ?? signLanguageRef.current;
+    if (overrideLang) {
+      signLanguageRef.current = overrideLang;
+      setSignLanguage(overrideLang);
+    }
+
+    const parsedTokens = parseTextToSignQueue(newSentence, customDictionary, activeLang);
+    if (activeLang === "asl") {
+      parsedTokens.forEach((tok) => {
+        if (tok.type !== "pause" && getAslClipUrl(tok.poseKey)) {
+          void fetchAslMocapClip(tok.poseKey);
+        }
+      });
+    }
+
     tokensRef.current = parsedTokens;
     setSentence(newSentence);
     setTokens(parsedTokens);
@@ -191,18 +277,28 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
       setActiveFrameUrl("/avatars/rian_neutral.jpg");
     }
 
-    const words = newSentence.trim().split(/\s+/).filter(Boolean);
-    if (words.length > 1) {
+    if (newSentence.trim()) {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      resolveBisindoSequenceAsync(newSentence, controller.signal, customDictionary)
+      resolveBisindoSequenceAsync(newSentence, controller.signal, customDictionary, activeLang)
         .then((resolved) => {
           if (controller.signal.aborted) return;
           setSentenceType(resolved.sentenceType);
           setGlossSource(resolved.source);
 
-          if (resolved.source === "ollama" && resolved.tokens.length > 0) {
+          const prevSig = parsedTokens.map((t) => `${t.type}:${t.poseKey}`).join("|");
+          const nextSig = resolved.tokens.map((t) => `${t.type}:${t.poseKey}`).join("|");
+          const changed = resolved.tokens.length > 0 && (resolved.source === "ollama" || nextSig !== prevSig);
+
+          if (changed) {
+            if (activeLang === "asl") {
+              resolved.tokens.forEach((tok) => {
+                if (tok.type !== "pause" && getAslClipUrl(tok.poseKey)) {
+                  void fetchAslMocapClip(tok.poseKey);
+                }
+              });
+            }
             tokensRef.current = resolved.tokens;
             setTokens(resolved.tokens);
             setCurrentIndex(0);
@@ -210,6 +306,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
             setActiveFrameUrl(resolved.tokens[0].assetUrl);
 
             if (isPlayingRef.current && !isPausedRef.current) {
+              setSequenceId((id) => id + 1);
               executeToken(0);
             }
           }
@@ -228,6 +325,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     setIsPlaying(true);
     setIsPaused(false);
     setIsFinished(false);
+    setSequenceId((id) => id + 1);
 
     const startIndex = currentIndexRef.current >= 0 && currentIndexRef.current < tokensRef.current.length
       ? currentIndexRef.current
@@ -251,7 +349,9 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     }
     setIsPlaying(true);
     setIsPaused(false);
-    executeToken(currentIndexRef.current);
+    if (!externalClockRef.current) {
+      executeToken(currentIndexRef.current);
+    }
   }, [executeToken, play]);
 
   // Menghentikan pemutaran (Stop) dan reset ke awal
@@ -260,6 +360,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     setIsPlaying(false);
     setIsPaused(false);
     setIsFinished(false);
+    setSequenceId(0);
     setCurrentIndex(0);
     setActiveFrameIndex(0);
     spokenWordsRef.current.clear();
@@ -279,6 +380,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     setIsPlaying(true);
     setIsPaused(false);
     setIsFinished(false);
+    setSequenceId((id) => id + 1);
     executeToken(0);
   }, [clearTimers, executeToken]);
 
@@ -287,6 +389,7 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     if (targetIndex < 0 || targetIndex >= tokensRef.current.length) return;
     clearTimers();
     setCurrentIndex(targetIndex);
+    setSeekTrigger((prev) => ({ index: targetIndex, nonce: (prev?.nonce || 0) + 1 }));
     executeToken(targetIndex);
   }, [clearTimers, executeToken]);
 
@@ -299,13 +402,21 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
   }, [clearTimers]);
 
   const currentToken = currentIndex >= 0 && currentIndex < tokens.length ? tokens[currentIndex] : null;
+  const nextToken = currentIndex >= 0 && currentIndex + 1 < tokens.length ? tokens[currentIndex + 1] : null;
+  const nextPoseKey = isPlaying && nextToken ? nextToken.poseKey : null;
   const progress = tokens.length > 0 && currentIndex >= 0 ? Math.round(((currentIndex + 1) / tokens.length) * 100) : 0;
 
   return {
     sentence,
+    signLanguage,
+    setSignLanguage,
     tokens,
+    sequenceId,
+    seekTrigger,
     currentIndex,
     currentToken,
+    nextToken,
+    nextPoseKey,
     activeFrameIndex,
     activeFrameUrl,
     isPlaying,
@@ -323,8 +434,11 @@ export function useSignSequencePlayer(options: UseSignSequencePlayerOptions = {}
     stop,
     replay,
     jumpToIndex,
-    setPlaybackSpeed,
+    setPlaybackSpeed: updatePlaybackSpeed,
     setEnableTTS,
+    setExternalClockActive,
+    syncExternalStep,
+    completeExternalSequence,
   };
 }
 

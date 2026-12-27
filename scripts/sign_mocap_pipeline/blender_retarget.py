@@ -25,7 +25,7 @@ except ImportError:
     sys.exit(1)
 
 
-# Standard Bone Mapping Dictionary (Mixamo / Rigify / Humanoid)
+# Standard Bone Mapping Dictionary (Mixamo / Rigify / Humanoid — Full Bilateral 2-Hand)
 BONE_MAP_MIXAMO = {
     # Tangan Kanan
     "right_wrist": "mixamorig:RightHand",
@@ -46,10 +46,32 @@ BONE_MAP_MIXAMO = {
     "right_pinky_3": "mixamorig:RightHandPinky3",
     "right_forearm": "mixamorig:RightForeArm",
     "right_arm": "mixamorig:RightArm",
+    "right_shoulder": "mixamorig:RightShoulder",
+    # Tangan Kiri
+    "left_wrist": "mixamorig:LeftHand",
+    "left_thumb_1": "mixamorig:LeftHandThumb1",
+    "left_thumb_2": "mixamorig:LeftHandThumb2",
+    "left_thumb_3": "mixamorig:LeftHandThumb3",
+    "left_index_1": "mixamorig:LeftHandIndex1",
+    "left_index_2": "mixamorig:LeftHandIndex2",
+    "left_index_3": "mixamorig:LeftHandIndex3",
+    "left_middle_1": "mixamorig:LeftHandMiddle1",
+    "left_middle_2": "mixamorig:LeftHandMiddle2",
+    "left_middle_3": "mixamorig:LeftHandMiddle3",
+    "left_ring_1": "mixamorig:LeftHandRing1",
+    "left_ring_2": "mixamorig:LeftHandRing2",
+    "left_ring_3": "mixamorig:LeftHandRing3",
+    "left_pinky_1": "mixamorig:LeftHandPinky1",
+    "left_pinky_2": "mixamorig:LeftHandPinky2",
+    "left_pinky_3": "mixamorig:LeftHandPinky3",
+    "left_forearm": "mixamorig:LeftForeArm",
+    "left_arm": "mixamorig:LeftArm",
+    "left_shoulder": "mixamorig:LeftShoulder",
     # Tubuh Atas & Kepala
     "head": "mixamorig:Head",
     "neck": "mixamorig:Neck",
     "spine": "mixamorig:Spine1",
+    "spine2": "mixamorig:Spine2",
 }
 
 # Alias alternatif jika menggunakan Rigify / MANO naming convention
@@ -72,7 +94,26 @@ BONE_MAP_RIGIFY = {
     "right_pinky_3": "f_pinky.03.R",
     "right_forearm": "forearm.R",
     "right_arm": "upper_arm.R",
+    "left_wrist": "hand.L",
+    "left_thumb_1": "thumb.01.L",
+    "left_thumb_2": "thumb.02.L",
+    "left_thumb_3": "thumb.03.L",
+    "left_index_1": "f_index.01.L",
+    "left_index_2": "f_index.02.L",
+    "left_index_3": "f_index.03.L",
+    "left_middle_1": "f_middle.01.L",
+    "left_middle_2": "f_middle.02.L",
+    "left_middle_3": "f_middle.03.L",
+    "left_ring_1": "f_ring.01.L",
+    "left_ring_2": "f_ring.02.L",
+    "left_ring_3": "f_ring.03.L",
+    "left_pinky_1": "f_pinky.01.L",
+    "left_pinky_2": "f_pinky.02.L",
+    "left_pinky_3": "f_pinky.03.L",
+    "left_forearm": "forearm.L",
+    "left_arm": "upper_arm.L",
     "head": "head",
+    "neck": "neck",
 }
 
 
@@ -142,61 +183,66 @@ def apply_motion_to_rig(json_path, output_path):
         f_idx = frame_info["frame_idx"] + 1
         bpy.context.scene.frame_set(f_idx)
 
-        # 1. Retarget Tangan Kanan
-        rh = frame_info.get("right_hand")
-        if rh:
-            # Jari Telunjuk
-            for i, seg in enumerate(["right_index_1", "right_index_2", "right_index_3"]):
-                b_name = resolve_bone_name(armature, seg)
-                if b_name:
-                    pbone = armature.pose.bones[b_name]
-                    pbone.rotation_mode = "XYZ"
-                    ang_deg = rh["index"][i]
-                    pbone.rotation_euler.x = math.radians(ang_deg * 0.8)
-                    pbone.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+        # 1. Retarget Tangan Kanan & Tangan Kiri (5 jari x 3 ruas + orientasi pergelangan tangan)
+        for side_prefix, hand_data in [
+            ("right", frame_info.get("right_hand")),
+            ("left", frame_info.get("left_hand")),
+        ]:
+            if not hand_data:
+                continue
 
-            # Jari Tengah
-            for i, seg in enumerate(["right_middle_1", "right_middle_2", "right_middle_3"]):
-                b_name = resolve_bone_name(armature, seg)
-                if b_name:
-                    pbone = armature.pose.bones[b_name]
-                    pbone.rotation_mode = "XYZ"
-                    ang_deg = rh["middle"][i]
-                    pbone.rotation_euler.x = math.radians(ang_deg * 0.8)
-                    pbone.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+            curl_sign = 1.0 if side_prefix == "right" else -1.0
+            for finger_key in ["thumb", "index", "middle", "ring", "pinky"]:
+                angles = hand_data.get(finger_key)
+                if not angles or len(angles) < 3:
+                    continue
+                for i in range(3):
+                    seg = f"{side_prefix}_{finger_key}_{i + 1}"
+                    b_name = resolve_bone_name(armature, seg)
+                    if b_name:
+                        pbone = armature.pose.bones[b_name]
+                        pbone.rotation_mode = "XYZ"
+                        scale = 0.55 if finger_key == "thumb" else 0.85
+                        pbone.rotation_euler.x = math.radians(angles[i] * scale * curl_sign)
+                        pbone.keyframe_insert(data_path="rotation_euler", frame=f_idx)
 
-            # Jari Manis
-            for i, seg in enumerate(["right_ring_1", "right_ring_2", "right_ring_3"]):
-                b_name = resolve_bone_name(armature, seg)
-                if b_name:
-                    pbone = armature.pose.bones[b_name]
-                    pbone.rotation_mode = "XYZ"
-                    ang_deg = rh["ring"][i]
-                    pbone.rotation_euler.x = math.radians(ang_deg * 0.8)
-                    pbone.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+            wrist_orient = hand_data.get("wrist_orientation_deg")
+            if wrist_orient and len(wrist_orient) >= 3:
+                w_bone = resolve_bone_name(armature, f"{side_prefix}_wrist")
+                if w_bone:
+                    pb = armature.pose.bones[w_bone]
+                    pb.rotation_mode = "XYZ"
+                    pb.rotation_euler.x = math.radians(wrist_orient[0] * 0.45)
+                    pb.rotation_euler.y = math.radians(wrist_orient[1] * 0.45 * curl_sign)
+                    pb.rotation_euler.z = math.radians(wrist_orient[2] * 0.35 * curl_sign)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=f_idx)
 
-            # Jari Kelingking
-            for i, seg in enumerate(["right_pinky_1", "right_pinky_2", "right_pinky_3"]):
-                b_name = resolve_bone_name(armature, seg)
-                if b_name:
-                    pbone = armature.pose.bones[b_name]
-                    pbone.rotation_mode = "XYZ"
-                    ang_deg = rh["pinky"][i]
-                    pbone.rotation_euler.x = math.radians(ang_deg * 0.8)
-                    pbone.keyframe_insert(data_path="rotation_euler", frame=f_idx)
-
-        # 2. Retarget Lengan / Siku Kanan
+        # 2. Retarget Lengan Atas & Siku Kanan + Kiri (2-Arm Symmetry)
         kinematics = frame_info.get("body_kinematics", {})
-        r_elbow_deg = kinematics.get("right_elbow_flexion_deg")
-        if r_elbow_deg is not None:
-            forearm_bone = resolve_bone_name(armature, "right_forearm")
-            if forearm_bone:
-                pb = armature.pose.bones[forearm_bone]
-                pb.rotation_mode = "XYZ"
-                pb.rotation_euler.z = math.radians(r_elbow_deg * 0.7)
-                pb.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+        for side_prefix, elbow_sign in [("right", 1.0), ("left", -1.0)]:
+            elbow_deg = kinematics.get(f"{side_prefix}_elbow_flexion_deg")
+            if elbow_deg is not None:
+                forearm_bone = resolve_bone_name(armature, f"{side_prefix}_forearm")
+                if forearm_bone:
+                    pb = armature.pose.bones[forearm_bone]
+                    pb.rotation_mode = "XYZ"
+                    pb.rotation_euler.z = math.radians(elbow_deg * 0.72 * elbow_sign)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=f_idx)
 
-        # 3. Retarget Kemiringan Kepala
+            arm_pitch = kinematics.get(f"{side_prefix}_arm_pitch_deg")
+            arm_abd = kinematics.get(f"{side_prefix}_arm_abduction_deg")
+            if arm_pitch is not None or arm_abd is not None:
+                arm_bone = resolve_bone_name(armature, f"{side_prefix}_arm")
+                if arm_bone:
+                    pb = armature.pose.bones[arm_bone]
+                    pb.rotation_mode = "XYZ"
+                    if arm_pitch is not None:
+                        pb.rotation_euler.x = math.radians(arm_pitch * 0.55)
+                    if arm_abd is not None:
+                        pb.rotation_euler.z = math.radians((42.0 - arm_abd * 0.55) * elbow_sign)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+
+        # 3. Retarget Kemiringan Kepala & Leher (NMM)
         head_data = frame_info.get("head")
         if head_data:
             head_bone = resolve_bone_name(armature, "head")
@@ -207,6 +253,14 @@ def apply_motion_to_rig(json_path, output_path):
                 pb.rotation_euler.y = math.radians(head_data["roll_approx"] * 0.15)
                 pb.rotation_euler.z = math.radians(head_data["yaw_approx"] * 0.15)
                 pb.keyframe_insert(data_path="rotation_euler", frame=f_idx)
+
+    # Haluskan semua F-Curves menjadi Bezier Auto-Clamped agar gerakan 3D tidak kaku
+    if action and hasattr(action, "fcurves"):
+        for fcurve in action.fcurves:
+            for kp in fcurve.keyframe_points:
+                kp.interpolation = "BEZIER"
+                kp.handle_left_type = "AUTO_CLAMPED"
+                kp.handle_right_type = "AUTO_CLAMPED"
 
     # Kembali ke Object Mode
     bpy.ops.object.mode_set(mode="OBJECT")
