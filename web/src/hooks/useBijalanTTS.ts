@@ -167,8 +167,8 @@ export function useBijalanTTS(
       let text = result.speechText;
       let level = result.hazardLevel;
 
-      // Fail-safe jarak fisik jika sensor BLE aktif dan mendeteksi halangan < 80 cm
-      if (physicalDistanceCm !== null && physicalDistanceCm !== undefined && physicalDistanceCm > 0 && physicalDistanceCm < 80) {
+      // Fail-safe jarak fisik jika sensor BLE aktif dan mendeteksi halangan < 70 cm
+      if (physicalDistanceCm !== null && physicalDistanceCm !== undefined && physicalDistanceCm > 0 && physicalDistanceCm < 70) {
         level = 2;
         if (!text) {
           text =

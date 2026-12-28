@@ -52,9 +52,10 @@ export interface DinoNavigationResult {
 const MIN_DISTANCE_CM = 18;
 const MAX_DISTANCE_CM = 1200;
 
-const DANGER_CM = 90;  // < 90 cm: sangat dekat (merah)
-const WARN_CM = 175;   // < 175 cm: waspada (kuning)
-const CLEAR_MARGIN_CM = 30;
+const DANGER_CM = 70;  // < 70 cm: bahaya sangat dekat (merah)
+const WARN_CM = 130;   // 70–130 cm: waspada / hati-hati (kuning); > 130 cm: aman (hijau)
+const SIDE_DANGER_CM = 52; // < 52 cm di tepi kiri/kanan baru dianggap mepet
+const CLEAR_MARGIN_CM = 25;
 
 const SEG_GRID = 14; // 196 / 14 = 14 patch per sisi
 // Indeks kelas ADE20K di dinoLabels.ts: tangga (53, 59), eskalator (96), undakan (121)
@@ -167,9 +168,9 @@ function regionObstacleRawMeters(
   // Pengaman benda polos sangat dekat di tengah-atas (y <= 54%) jika salah terbuang ke kelas lantai/jalan
   if (upperSamples.length >= 8) {
     upperSamples.sort((a, b) => a - b);
-    const coreP15Raw = upperSamples[Math.min(upperSamples.length - 1, Math.floor(upperSamples.length * 0.15))];
-    if (calibrateDinoMeters(coreP15Raw, calibrationScale) < 0.72 && coreP15Raw < obstacleRaw) {
-      return coreP15Raw;
+    const coreP20Raw = upperSamples[Math.min(upperSamples.length - 1, Math.floor(upperSamples.length * 0.20))];
+    if (calibrateDinoMeters(coreP20Raw, calibrationScale) < 0.55 && coreP20Raw < obstacleRaw) {
+      return coreP20Raw;
     }
   }
 
@@ -738,7 +739,7 @@ function analyzeFloorHazards(
     }
   }
   const hasLowBumpInDepth = cMed[0] < Math.min(lRim[0], rRim[0]) - 22;
-  if (!isSolidFlatWall && zones.floorCm <= 75 && zones.centerCm > 140 && (bottomObstacleCount >= 2 || hasLowBumpInDepth)) {
+  if (!isSolidFlatWall && zones.floorCm <= 58 && zones.centerCm > WARN_CM && bottomObstacleCount >= 3 && semantics.rugCount === 0 && hasLowBumpInDepth) {
     return { alert: "rintangan_bawah", hazardCm: zones.floorCm };
   }
 
@@ -916,7 +917,7 @@ export function analyzeFullDinoFrame(
   const isTooDark = avgBrightness < 22;
 
   const yTop = Math.floor(size * 0.20);
-  const yMidBottom = Math.floor(size * 0.70);
+  const yMidBottom = Math.floor(size * 0.64);
   const yFloorTop = Math.floor(size * 0.76);
   const yFloorBottom = Math.floor(size * 0.96);
 
@@ -928,10 +929,10 @@ export function analyzeFullDinoFrame(
   const semantics = inspectLowerSemantics(segLogits);
   const patchClasses = segLogits ? semantics.patchTopClass : null;
 
-  // Gunakan masking semantik (abaikan lantai/jalan datar) + persentil 22% agar jarak objek depan akurat & bebas outlier
-  const leftRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, 0, xThird1, yTop, yMidBottom, 0.22, 2, calibrationScale);
-  const centerRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, xThird1, xThird2, yTop, yMidBottom, 0.22, 2, calibrationScale);
-  const rightRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, xThird2, size, yTop, yMidBottom, 0.22, 2, calibrationScale);
+  // Gunakan masking semantik (abaikan lantai/jalan datar) + persentil 30% agar tepi meja/bayangan tidak membuat jarak terbaca terlalu dekat
+  const leftRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, 0, xThird1, yTop, yMidBottom, 0.30, 2, calibrationScale);
+  const centerRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, xThird1, xThird2, yTop, yMidBottom, 0.30, 2, calibrationScale);
+  const rightRawMeters = regionObstacleRawMeters(depthData, patchClasses, size, xThird2, size, yTop, yMidBottom, 0.30, 2, calibrationScale);
 
   const floorCloseRawMeters = regionPercentile(depthData, size, xFloorLeft, xFloorRight, yFloorTop, yFloorBottom, 0.16);
 
@@ -1047,8 +1048,8 @@ function composeDinoGuidanceResult(
 
   const centerBlocked = zones.centerCm < WARN_CM;
   const centerDanger = zones.centerCm < DANGER_CM;
-  const leftDanger = zones.leftCm < DANGER_CM;
-  const rightDanger = zones.rightCm < DANGER_CM;
+  const leftDanger = zones.leftCm < SIDE_DANGER_CM;
+  const rightDanger = zones.rightCm < SIDE_DANGER_CM;
   const centerVoice = formatVoiceDistance(zones.centerCm, lang);
   const objPhrase = objName ? `${objName} ` : isEn ? "obstacle " : "halangan ";
   const objPhraseLower = objDisplayLower ? `${objDisplayLower} ` : isEn ? "an obstacle " : "halangan ";
@@ -1058,7 +1059,7 @@ function composeDinoGuidanceResult(
     Boolean(detectedObject) &&
     Boolean(canonicalObj) &&
     !NON_SOLID_FLOOR_STAIR_LABELS.has(canonicalObj!) &&
-    !(canonicalObj === "dinding" && zones.centerCm > 105);
+    !(canonicalObj === "dinding" && zones.centerCm > 85);
 
   const imminentSolidCollision = centerDanger && hasSolidNonStairObstacleInFront;
 
@@ -1066,7 +1067,7 @@ function composeDinoGuidanceResult(
   if (!imminentSolidCollision && floorAlert === "lubang") {
     const distCm = floorHazardCm ?? zones.floorCm;
     const distVoice = formatVoiceDistance(distCm, lang);
-    const stopNow = distCm < 150;
+    const stopNow = distCm < 110;
     const speechText = isEn
       ? stopNow
         ? `Warning! Hole about ${distVoice} ahead, stop.`
@@ -1097,7 +1098,7 @@ function composeDinoGuidanceResult(
   if (!imminentSolidCollision && floorAlert === "tangga_turun") {
     const distCm = floorHazardCm ?? zones.floorCm;
     const distVoice = formatVoiceDistance(distCm, lang);
-    const stopNow = distCm < 125;
+    const stopNow = distCm < 100;
     const speechText = isEn
       ? stopNow
         ? `Warning! Stairs going down about ${distVoice} ahead, please stop.`
@@ -1128,7 +1129,7 @@ function composeDinoGuidanceResult(
   if (!imminentSolidCollision && floorAlert === "turunan") {
     const distCm = floorHazardCm ?? zones.floorCm;
     const distVoice = formatVoiceDistance(distCm, lang);
-    const stopNow = distCm < 120;
+    const stopNow = distCm < 95;
     const speechText = isEn
       ? stopNow
         ? `Warning! Steep drop-off about ${distVoice} ahead, please stop.`
