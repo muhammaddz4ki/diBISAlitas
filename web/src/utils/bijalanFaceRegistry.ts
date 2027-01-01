@@ -1,3 +1,17 @@
+export type FaceExpressionKey =
+  | "happy"
+  | "sad"
+  | "angry"
+  | "surprised"
+  | "fearful"
+  | "disgusted"
+  | "neutral";
+
+export interface FaceExpressionResult {
+  key: FaceExpressionKey;
+  confidence: number;
+}
+
 export interface RegisteredFaceProfile {
   id: string;
   name: string;
@@ -12,12 +26,121 @@ export interface RecognizedFaceMatch {
   distance: number;
   confidence: number; // 0..1
   zone: "kiri" | "depan" | "kanan";
+  expression?: FaceExpressionKey;
+  expressionConfidence?: number;
   detectedAt: number;
+}
+
+const VALID_EXPRESSIONS: FaceExpressionKey[] = [
+  "happy",
+  "sad",
+  "angry",
+  "surprised",
+  "fearful",
+  "disgusted",
+  "neutral",
+];
+
+// Ambang terkalibrasi per ekspresi karena faceExpressionNet cenderung memberi bias skor lebih tinggi
+// pada neutral & sad dibandingkan angry/surprised/fearful/disgusted pada kamera webcam/HP.
+const EXPRESSIVE_THRESHOLDS: Array<{ key: FaceExpressionKey; minScore: number }> = [
+  { key: "happy", minScore: 0.24 },
+  { key: "surprised", minScore: 0.15 },
+  { key: "angry", minScore: 0.13 },
+  { key: "fearful", minScore: 0.13 },
+  { key: "disgusted", minScore: 0.13 },
+  { key: "sad", minScore: 0.30 },
+];
+
+export function pickDominantExpression(
+  scores?: Record<string, number> | null
+): FaceExpressionResult | undefined {
+  if (!scores) return undefined;
+
+  let bestExprKey: FaceExpressionKey | null = null;
+  let bestExprScore = -1;
+  let bestNormalizedRatio = -1;
+
+  for (const { key, minScore } of EXPRESSIVE_THRESHOLDS) {
+    const val = scores[key];
+    if (typeof val === "number" && Number.isFinite(val) && val >= minScore) {
+      const ratio = val / minScore;
+      if (ratio > bestNormalizedRatio) {
+        bestNormalizedRatio = ratio;
+        bestExprKey = key;
+        bestExprScore = val;
+      }
+    }
+  }
+  if (bestExprKey) {
+    return {
+      key: bestExprKey,
+      confidence: Number(bestExprScore.toFixed(2)),
+    };
+  }
+
+  let bestKey: FaceExpressionKey = "neutral";
+  let bestScore = -1;
+  for (const key of VALID_EXPRESSIONS) {
+    const val = scores[key];
+    if (typeof val === "number" && Number.isFinite(val) && val > bestScore) {
+      bestScore = val;
+      bestKey = key;
+    }
+  }
+  if (bestScore < 0) return undefined;
+  return {
+    key: bestKey,
+    confidence: Number(bestScore.toFixed(2)),
+  };
+}
+
+export function formatExpressionLabel(
+  key: FaceExpressionKey | undefined,
+  lang: "id" | "en" = "id"
+): string {
+  if (!key) return "";
+  if (lang === "en") {
+    switch (key) {
+      case "happy":
+        return "smiling";
+      case "sad":
+        return "sad";
+      case "angry":
+        return "angry";
+      case "surprised":
+        return "surprised";
+      case "fearful":
+        return "fearful";
+      case "disgusted":
+        return "uncomfortable";
+      default:
+        return "neutral";
+    }
+  }
+  switch (key) {
+    case "happy":
+      return "tersenyum";
+    case "sad":
+      return "sedih";
+    case "angry":
+      return "marah";
+    case "surprised":
+      return "terkejut";
+    case "fearful":
+      return "cemas";
+    case "disgusted":
+      return "tidak nyaman";
+    default:
+      return "netral";
+  }
 }
 
 const STORAGE_KEY = "bijalan_registered_faces_v1";
 const MAX_SAMPLES_PER_PERSON = 8;
-export const DEFAULT_FACE_MATCH_THRESHOLD = 0.60;
+export const DEFAULT_FACE_MATCH_THRESHOLD = 0.46;
+const MAX_SAMPLE_DISTANCE_CEILING = 0.48;
+const AMBIGUITY_MARGIN_MIN = 0.04;
 
 export function loadRegisteredFaces(): RegisteredFaceProfile[] {
   if (typeof window === "undefined") return [];
@@ -167,6 +290,8 @@ export function matchFaceDescriptor(
   const normQuery = normalizeVector(query);
   let bestProfile: RegisteredFaceProfile | null = null;
   let bestEffectiveDist = Infinity;
+  let bestMinSampleDist = Infinity;
+  let secondBestEffectiveDist = Infinity;
 
   for (const profile of profiles) {
     let minSampleDist = Infinity;
@@ -181,20 +306,39 @@ export function matchFaceDescriptor(
     if (profile.descriptors.length >= 2) {
       const centroid = computeProfileCentroid(profile.descriptors);
       const centroidDist = euclideanFaceDistance(normQuery, centroid);
-      effectiveDist = 0.6 * minSampleDist + 0.4 * centroidDist;
+      effectiveDist = 0.7 * minSampleDist + 0.3 * centroidDist;
     }
 
     if (effectiveDist < bestEffectiveDist) {
+      secondBestEffectiveDist = bestEffectiveDist;
       bestEffectiveDist = effectiveDist;
+      bestMinSampleDist = minSampleDist;
       bestProfile = profile;
+    } else if (effectiveDist < secondBestEffectiveDist) {
+      secondBestEffectiveDist = effectiveDist;
     }
   }
 
-  if (!bestProfile || bestEffectiveDist > maxDistance) return null;
+  if (
+    !bestProfile ||
+    bestEffectiveDist > maxDistance ||
+    bestMinSampleDist > MAX_SAMPLE_DISTANCE_CEILING
+  ) {
+    return null;
+  }
 
-  // Pemetaan keyakinan: jarak 0.25 -> 99%, jarak 0.45 -> 84%, jarak 0.60 -> 68%
-  const rawConf = 1 - Math.max(0, bestEffectiveDist - 0.22) * 0.85;
-  const confidence = Math.max(0.5, Math.min(0.99, Number(rawConf.toFixed(2))));
+  // Jika ada >= 2 profil dan jaraknya hampir sama (ambigu antara 2 orang), tolak agar tidak salah tebak
+  if (
+    profiles.length >= 2 &&
+    bestEffectiveDist > 0.35 &&
+    secondBestEffectiveDist - bestEffectiveDist < AMBIGUITY_MARGIN_MIN
+  ) {
+    return null;
+  }
+
+  // Pemetaan keyakinan: jarak 0.22 -> 99%, jarak 0.35 -> 88%, jarak 0.46 -> 74%
+  const rawConf = 1 - Math.max(0, bestEffectiveDist - 0.22) * 1.05;
+  const confidence = Math.max(0.55, Math.min(0.99, Number(rawConf.toFixed(2))));
 
   return {
     id: bestProfile.id,

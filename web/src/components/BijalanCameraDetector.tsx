@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Bluetooth,
@@ -13,6 +13,7 @@ import {
   Ruler,
   UserCheck,
   Users,
+  Wifi,
 } from "lucide-react";
 import { useBijalanCamera } from "../hooks/useBijalanCamera";
 import { useBijalanDinoDetection } from "../hooks/useBijalanDinoDetection";
@@ -21,6 +22,7 @@ import { useBijalanTTS } from "../hooks/useBijalanTTS";
 import { useBluetoothDistanceSensor, type BleHapticLevel } from "../hooks/useBluetoothDistanceSensor";
 import { DINO_INPUT_SIZE } from "../utils/bijalanDinoProcessing";
 import { applyRecognizedPersonToDinoResult } from "../utils/bijalanDinoInference";
+import { formatExpressionLabel } from "../utils/bijalanFaceRegistry";
 import { useLanguage } from "@/lib/LanguageContext";
 
 const emptySubscribe = () => () => { };
@@ -47,31 +49,52 @@ export default function BijalanCameraDetector({
     registeredFaces,
     recognizedMatch,
     recognizedMatches,
+    primaryFaceExpression,
     faceDiagnostics,
     isFaceModelReady,
+    faceModelError,
     recognizeFaceFromVideo,
     getActiveRecognizedMatch,
+    getActiveFaceExpression,
   } = useBijalanFaceRecognition(true);
 
   const resolveRecognizedPerson = useCallback(() => {
     const active = getActiveRecognizedMatch();
-    if (!active) return null;
-    return {
-      name: active.name,
-      zone: active.zone,
-      confidence: active.confidence,
-    };
-  }, [getActiveRecognizedMatch]);
+    if (active) {
+      return {
+        name: active.name,
+        zone: active.zone,
+        confidence: active.confidence,
+        expression: active.expression,
+        expressionConfidence: active.expressionConfidence,
+      };
+    }
+    const expr = getActiveFaceExpression();
+    if (expr) {
+      return {
+        zone: expr.zone,
+        confidence: expr.confidence,
+        expression: expr.expression,
+        expressionConfidence: expr.confidence,
+      };
+    }
+    return null;
+  }, [getActiveFaceExpression, getActiveRecognizedMatch]);
 
   const {
     distanceCm,
     isConnected: isBleConnected,
     isConnecting: isBleConnecting,
     errorMessage: bleError,
+    connectionMode,
+    espHost,
     connect: connectBle,
+    connectWifi,
     disconnect: disconnectBle,
     sendHapticLevel,
   } = useBluetoothDistanceSensor();
+  const [showEspSettings, setShowEspSettings] = useState(false);
+  const [espHostDraft, setEspHostDraft] = useState(espHost);
 
   const {
     dinoResult,
@@ -131,11 +154,20 @@ export default function BijalanCameraDetector({
             name: recognizedMatch.name,
             zone: recognizedMatch.zone,
             confidence: recognizedMatch.confidence,
+            expression: recognizedMatch.expression,
+            expressionConfidence: recognizedMatch.expressionConfidence,
           }
-          : null,
+          : primaryFaceExpression
+            ? {
+              zone: primaryFaceExpression.zone,
+              confidence: primaryFaceExpression.confidence,
+              expression: primaryFaceExpression.expression,
+              expressionConfidence: primaryFaceExpression.confidence,
+            }
+            : null,
         language
       ),
-    [dinoResult, recognizedMatch, language]
+    [dinoResult, recognizedMatch, primaryFaceExpression, language]
   );
   const tofLevel: BleHapticLevel =
     isBleConnected && distanceCm !== null && distanceCm > 0
@@ -264,51 +296,130 @@ export default function BijalanCameraDetector({
       {/* Canvas Tersembunyi untuk Inferensi Unified DINOv2 */}
       <canvas ref={dinoWorkCanvasRef} width={DINO_INPUT_SIZE} height={DINO_INPUT_SIZE} className="hidden" />
 
-      {/* Kontrol Kiri Atas: Sensor ToF BLE & Kalibrasi 30cm */}
+      {/* Kontrol Kiri Atas: Sensor ToF (ESP8266 Wi-Fi / BLE) & Kalibrasi 30cm */}
       {isClientReady && (
-        <div className="absolute top-8 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[56%]">
+        <div className="absolute top-8 left-3 z-20 flex flex-wrap items-center gap-1.5 max-w-[60%]">
           <button
             type="button"
-            onClick={isBleConnected ? disconnectBle : connectBle}
+            onClick={isBleConnected ? disconnectBle : () => void connectWifi()}
             disabled={isBleConnecting}
             aria-pressed={isBleConnected}
             aria-label={
               isBleConnected
                 ? isEn
-                  ? "Disconnect BiJALAN ToF and vibration sensor"
-                  : "Putuskan sensor ToF dan getar BiJALAN"
+                  ? "ToF sensor connected. Tap to disconnect"
+                  : "Sensor ToF tersambung. Ketuk untuk memutuskan"
                 : isEn
-                  ? "Connect BiJALAN ToF and vibration sensor via Bluetooth"
-                  : "Hubungkan sensor ToF dan getar BiJALAN lewat Bluetooth"
+                  ? "Connect BiJALAN ToF sensor via Wi-Fi"
+                  : "Hubungkan sensor ToF BiJALAN lewat Wi-Fi"
             }
             className={`min-h-[44px] px-3 rounded-2xl flex items-center gap-1.5 border backdrop-blur-md text-xs font-extrabold shadow-lg active:scale-95 transition ${isBleConnected
               ? "bg-teal-600/95 hover:bg-teal-700 text-white border-teal-300"
               : "bg-slate-900/85 hover:bg-slate-900 text-white border-white/25"
               } disabled:opacity-60`}
           >
-            {isBleConnected ? (
+            {isBleConnected && connectionMode === "ble" ? (
               <BluetoothConnected className="w-4 h-4 shrink-0" aria-hidden="true" />
-            ) : (
+            ) : connectionMode === "ble" ? (
               <Bluetooth className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span>
               {isBleConnecting
                 ? isEn
-                  ? "Pairing..."
-                  : "Menyambung..."
+                  ? "ToF · Connecting..."
+                  : "ToF · Menyambung..."
                 : isBleConnected
-                  ? distanceCm !== null
-                    ? isAutoCalibratedByToF
-                      ? `ToF ${distanceCm} cm · Auto`
-                      : `ToF ${distanceCm} cm`
-                    : isEn
-                      ? "ToF Ready"
-                      : "ToF Aktif"
+                  ? isEn
+                    ? "ToF · Connected"
+                    : "ToF · Tersambung"
                   : isEn
-                    ? "Connect ToF"
-                    : "Sensor ToF"}
+                    ? "ToF · Not Connected"
+                    : "ToF · Belum Konek"}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowEspSettings((prev) => {
+                const next = !prev;
+                if (next) setEspHostDraft(espHost);
+                return next;
+              });
+            }}
+            aria-expanded={showEspSettings}
+            aria-label={isEn ? "ESP8266 Wi-Fi Settings" : "Atur IP ESP8266"}
+            title={isEn ? "ESP8266 IP / BLE fallback" : "Atur IP ESP8266 / BLE"}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/25 bg-slate-900/75 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-slate-800/90 active:scale-95"
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+
+          {showEspSettings && (
+            <div className="absolute left-0 top-full mt-2 z-30 w-64 rounded-2xl border border-white/20 bg-slate-950/95 p-3 text-white shadow-2xl backdrop-blur-xl">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  {isEn ? "ESP8266 Wi-Fi Sensor" : "Sensor ESP8266 Wi-Fi"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowEspSettings(false)}
+                  className="text-xs text-slate-400 hover:text-white"
+                  aria-label="Tutup"
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="mb-2 text-[11px] leading-snug text-slate-300">
+                {isEn
+                  ? 'Connect to Wi-Fi "BiJALAN-Sensor" (default IP 192.168.4.1) or enter ESP8266 LAN IP.'
+                  : 'Sambung ke Wi-Fi "BiJALAN-Sensor" (IP default 192.168.4.1) atau masukkan IP LAN ESP8266.'}
+              </p>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={espHostDraft}
+                  onChange={(e) => setEspHostDraft(e.target.value)}
+                  placeholder="192.168.4.1"
+                  className="w-full rounded-lg border border-white/20 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEspSettings(false);
+                    void connectWifi(espHostDraft);
+                  }}
+                  className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  {isEn ? "Connect" : "Konek"}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEspSettings(false);
+                  void connectBle();
+                }}
+                className="mt-2 w-full rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+              >
+                {isEn ? "Use Bluetooth BLE (ESP32 Fallback)" : "Mode Bluetooth BLE (Opsional)"}
+              </button>
+            </div>
+          )}
 
           {!isCalibrated && !isBleConnected && (
             <button
@@ -366,6 +477,9 @@ export default function BijalanCameraDetector({
             <div className="flex flex-wrap gap-1.5">
               {recognizedMatches.map((m) => {
                 const pct = Math.round(m.confidence * 100);
+                const exprLabel = m.expression
+                  ? formatExpressionLabel(m.expression, language)
+                  : "";
                 const zoneLabel = isEn
                   ? m.zone === "kiri"
                     ? "Left"
@@ -385,28 +499,45 @@ export default function BijalanCameraDetector({
                     <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       {isEn
-                        ? `${m.name} · ${pct}% · ${zoneLabel}`
-                        : `Dikenali: ${m.name} · ${pct}% · ${zoneLabel}`}
+                        ? `${m.name}${exprLabel ? ` (${exprLabel})` : ""} · ${pct}% · ${zoneLabel}`
+                        : `Dikenali: ${m.name}${exprLabel ? ` (${exprLabel})` : ""} · ${pct}% · ${zoneLabel}`}
                     </span>
                   </div>
                 );
               })}
             </div>
+          ) : primaryFaceExpression ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-extrabold border border-teal-400/50 shadow-lg backdrop-blur-md">
+              <Users className="w-3.5 h-3.5 shrink-0 text-teal-300" aria-hidden="true" />
+              <span>
+                {isEn
+                  ? `Person (${formatExpressionLabel(primaryFaceExpression.expression, "en")} ${Math.round(primaryFaceExpression.confidence * 100)}%) · ${primaryFaceExpression.zone === "kiri" ? "Left" : primaryFaceExpression.zone === "kanan" ? "Right" : "Front"}`
+                  : `Orang (${formatExpressionLabel(primaryFaceExpression.expression, "id")} ${Math.round(primaryFaceExpression.confidence * 100)}%) · ${primaryFaceExpression.zone === "kiri" ? "Kiri" : primaryFaceExpression.zone === "kanan" ? "Kanan" : "Depan"}`}
+              </span>
+            </div>
+          ) : faceModelError ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-900/85 text-white text-[11px] font-bold border border-rose-400/50 shadow-lg backdrop-blur-md">
+              <Users className="w-3.5 h-3.5 shrink-0 text-rose-300" aria-hidden="true" />
+              <span>{faceModelError}</span>
+            </div>
+          ) : !isFaceModelReady ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/80 text-white/95 text-[11px] font-bold border border-white/20 shadow-lg backdrop-blur-md">
+              <Users className="w-3.5 h-3.5 shrink-0 text-teal-300" aria-hidden="true" />
+              <span>
+                {isEn ? "Loading face & expression AI..." : "Menyiapkan AI wajah & ekspresi..."}
+              </span>
+            </div>
           ) : registeredFaces.length > 0 ? (
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/80 text-white/95 text-[11px] font-bold border border-white/20 shadow-lg backdrop-blur-md">
               <Users className="w-3.5 h-3.5 shrink-0 text-teal-300" aria-hidden="true" />
               <span>
-                {!isFaceModelReady
+                {faceDiagnostics.facesInFrame > 0
                   ? isEn
-                    ? "Loading face AI..."
-                    : "Menyiapkan AI wajah..."
-                  : faceDiagnostics.facesInFrame > 0
-                    ? isEn
-                      ? `Face seen, not matched (${faceDiagnostics.closestDistance ?? "-"})`
-                      : `Wajah terlihat, belum cocok (jarak: ${faceDiagnostics.closestDistance ?? "-"})`
-                    : isEn
-                      ? `Scanning faces (${registeredFaces.length} saved)`
-                      : `Mencari wajah (${registeredFaces.length} terdaftar)`}
+                    ? `Face seen, not matched (${faceDiagnostics.closestDistance ?? "-"})`
+                    : `Wajah terlihat, belum cocok (jarak: ${faceDiagnostics.closestDistance ?? "-"})`
+                  : isEn
+                    ? `Scanning faces (${registeredFaces.length} saved)`
+                    : `Mencari wajah (${registeredFaces.length} terdaftar)`}
               </span>
             </div>
           ) : null}

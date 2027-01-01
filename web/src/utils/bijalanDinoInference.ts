@@ -1,5 +1,9 @@
 import { DINO_INPUT_SIZE } from "./bijalanDinoProcessing";
 import {
+  formatExpressionLabel,
+  type FaceExpressionKey,
+} from "./bijalanFaceRegistry";
+import {
   ADE20K_LABELS_EN,
   ADE20K_LABELS_ID,
   ADE20K_PASSABLE_IDS,
@@ -24,6 +28,7 @@ export interface DinoDetectedObject {
   label: string;
   canonicalLabel?: string;
   isNamedPerson?: boolean;
+  expression?: FaceExpressionKey;
   zone: "kiri" | "depan" | "kanan";
   distanceCm: number;
   confidence: number; // 0..1
@@ -31,9 +36,11 @@ export interface DinoDetectedObject {
 }
 
 export interface DinoRecognizedPersonInput {
-  name: string;
+  name?: string;
   zone: "kiri" | "depan" | "kanan";
   confidence: number;
+  expression?: FaceExpressionKey;
+  expressionConfidence?: number;
 }
 
 export interface DinoNavigationResult {
@@ -899,6 +906,78 @@ export function extractDinoObjectFromVision(
   return bestSegObj ?? topClsObj;
 }
 
+const PERSON_ADJACENT_LABELS = new Set<string>([
+  "orang",
+  "person",
+  "dinding",
+  "wall",
+  "alas tiang",
+  "pakaian",
+  "clothing",
+  "baju",
+  "kemeja",
+  "kaos",
+  "jaket",
+  "celana",
+  "topi",
+  "kacamata",
+  "wajah",
+  "rambut",
+]);
+
+function buildPersonObjectWithExpression(
+  recognizedPerson: DinoRecognizedPersonInput | null,
+  currentObj: DinoDetectedObject | null,
+  zones: DinoZoneDistancesCm,
+  lang: DinoLanguage
+): DinoDetectedObject | null {
+  if (!recognizedPerson) return currentObj;
+
+  const rawName = recognizedPerson.name?.trim() || "";
+  const hasName = rawName.length > 0;
+  const activeExpression =
+    recognizedPerson.expression && (recognizedPerson.expressionConfidence ?? 1) >= 0.12
+      ? recognizedPerson.expression
+      : undefined;
+
+  if (!hasName && !activeExpression) {
+    return currentObj;
+  }
+
+  const canonical = (currentObj?.canonicalLabel ?? currentObj?.label ?? "").toLowerCase();
+  const isPersonOrAdjacent = !currentObj || PERSON_ADJACENT_LABELS.has(canonical);
+
+  // Tetap utamakan rintangan fisik nyata yang dekat (< 110 cm) seperti kursi/meja/pintu; jika lebih jauh atau orang/pakaian/dinding, tampilkan orang + ekspresinya
+  const zoneDist =
+    recognizedPerson.zone === "kiri"
+      ? zones.leftCm
+      : recognizedPerson.zone === "kanan"
+        ? zones.rightCm
+        : zones.centerCm;
+  if (!isPersonOrAdjacent && zoneDist < 95) {
+    return currentObj;
+  }
+
+  const exprWord = activeExpression ? formatExpressionLabel(activeExpression, lang) : "";
+  const baseLabel = hasName
+    ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
+    : lang === "en"
+      ? "Person"
+      : "Orang";
+  const combinedLabel = exprWord ? `${baseLabel} (${exprWord})` : baseLabel;
+
+  return {
+    label: combinedLabel,
+    canonicalLabel: "orang",
+    isNamedPerson: true, // Pertahankan kapitalisasi nama/frasa saat diucapkan & ditampilkan
+    expression: activeExpression,
+    zone: currentObj && canonical === "orang" ? currentObj.zone : recognizedPerson.zone,
+    distanceCm: currentObj && canonical === "orang" ? currentObj.distanceCm : zoneDist,
+    confidence: recognizedPerson.confidence,
+    source: "seg",
+  };
+}
+
 /**
  * Menganalisis Metric Depth Map + DINOv2 Vision (ADE20K & ImageNet) secara Full DINOv2 (tanpa YOLO).
  */
@@ -962,37 +1041,12 @@ export function analyzeFullDinoFrame(
     lang
   );
 
-  let detectedObject = rawDetectedObject;
-  if (recognizedPerson && recognizedPerson.name.trim()) {
-    const rawName = recognizedPerson.name.trim();
-    const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-    const personZoneDist =
-      recognizedPerson.zone === "kiri"
-        ? zones.leftCm
-        : recognizedPerson.zone === "kanan"
-          ? zones.rightCm
-          : zones.centerCm;
-    const rawCanonical = rawDetectedObject?.canonicalLabel ?? rawDetectedObject?.label;
-    const isPersonObj = rawCanonical === "orang" || rawCanonical === "person";
-    const isBackgroundObj =
-      !rawDetectedObject ||
-      rawCanonical === "dinding" ||
-      rawCanonical === "wall" ||
-      rawCanonical === "alas tiang";
-
-    // Tetap utamakan rintangan fisik terdekat (mis. kursi/meja/tangga); ganti hanya jika objeknya orang atau latar belakang
-    if (isPersonObj || isBackgroundObj) {
-      detectedObject = {
-        label: displayName,
-        canonicalLabel: "orang",
-        isNamedPerson: true,
-        zone: rawDetectedObject && isPersonObj ? rawDetectedObject.zone : recognizedPerson.zone,
-        distanceCm: rawDetectedObject && isPersonObj ? rawDetectedObject.distanceCm : personZoneDist,
-        confidence: recognizedPerson.confidence,
-        source: "seg",
-      };
-    }
-  }
+  const detectedObject = buildPersonObjectWithExpression(
+    recognizedPerson,
+    rawDetectedObject,
+    zones,
+    lang
+  );
 
   const { alert: floorAlert, hazardCm: floorHazardCm } = analyzeFloorHazards(
     depthData,
@@ -1382,44 +1436,28 @@ export function applyRecognizedPersonToDinoResult(
   recognizedPerson: DinoRecognizedPersonInput | null,
   lang: DinoLanguage = "id"
 ): DinoNavigationResult | null {
-  if (!result || !recognizedPerson || !recognizedPerson.name.trim() || result.isTooDark) {
+  if (!result || !recognizedPerson || result.isTooDark) {
     return result;
   }
 
-  const rawName = recognizedPerson.name.trim();
-  const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+  const updatedObj = buildPersonObjectWithExpression(
+    recognizedPerson,
+    result.detectedObject,
+    result.zones,
+    lang
+  );
+  if (!updatedObj || updatedObj === result.detectedObject) {
+    return result;
+  }
+
   const currentObj = result.detectedObject;
-  const canonical = currentObj?.canonicalLabel ?? currentObj?.label;
-
-  if (currentObj?.isNamedPerson && currentObj.label.toLowerCase() === rawName.toLowerCase()) {
+  if (
+    currentObj &&
+    currentObj.label.toLowerCase() === updatedObj.label.toLowerCase() &&
+    currentObj.expression === updatedObj.expression
+  ) {
     return result;
   }
-
-  const isPerson = canonical === "orang" || canonical === "person";
-  const isBackground =
-    !currentObj || canonical === "dinding" || canonical === "wall" || canonical === "alas tiang";
-
-  // Jika ada rintangan terdekat yang lebih spesifik (mis. kursi/meja/tangga), pertahankan objek tersebut
-  if (!isPerson && !isBackground) {
-    return result;
-  }
-
-  const zoneDist =
-    recognizedPerson.zone === "kiri"
-      ? result.zones.leftCm
-      : recognizedPerson.zone === "kanan"
-        ? result.zones.rightCm
-        : result.zones.centerCm;
-
-  const updatedObj: DinoDetectedObject = {
-    label: displayName,
-    canonicalLabel: "orang",
-    isNamedPerson: true,
-    zone: currentObj && isPerson ? currentObj.zone : recognizedPerson.zone,
-    distanceCm: currentObj && isPerson ? currentObj.distanceCm : zoneDist,
-    confidence: recognizedPerson.confidence,
-    source: "seg",
-  };
 
   if (
     result.floorAlert === "lubang" ||

@@ -6,6 +6,8 @@ import {
   clearRegisteredFaces,
   matchFaceDescriptor,
   euclideanFaceDistance,
+  pickDominantExpression,
+  type FaceExpressionKey,
   type RegisteredFaceProfile,
   type RecognizedFaceMatch,
 } from "../utils/bijalanFaceRegistry";
@@ -14,35 +16,74 @@ type FaceApiModule = typeof import("@vladmandic/face-api");
 
 const FACE_MODEL_URL = "/models/FaceApi";
 const RECOGNITION_COOLDOWN_MS = 450;
-const MATCH_HOLD_WINDOW_MS = 3000;
+const MATCH_HOLD_WINDOW_MS = 900;
+const MIN_IDENTITY_DET_SCORE = 0.58;
+const MIN_IDENTITY_BOX_PX = 44;
 
 let cachedFaceApiPromise: Promise<FaceApiModule> | null = null;
-let cachedModelsLoadedPromise: Promise<void> | null = null;
+let cachedFastModelsPromise: Promise<void> | null = null;
+let cachedRecognitionModelsPromise: Promise<void> | null = null;
 
-async function loadFaceApiModels(): Promise<FaceApiModule> {
+async function ensureTfReady(faceapi: FaceApiModule): Promise<void> {
+  const tfRuntime = faceapi.tf as unknown as { ready?: () => Promise<void> } | undefined;
+  if (tfRuntime && typeof tfRuntime.ready === "function") {
+    await tfRuntime.ready();
+  }
+}
+
+/**
+ * Memuat paket model ringan (~878 KB total) untuk deteksi wajah, landmark akurat & 7 ekspresi secepat mungkin.
+ */
+async function loadFastExpressionModels(): Promise<FaceApiModule> {
   if (!cachedFaceApiPromise) {
     cachedFaceApiPromise = import("@vladmandic/face-api");
   }
   const faceapi = await cachedFaceApiPromise;
 
-  if (!cachedModelsLoadedPromise) {
-    cachedModelsLoadedPromise = (async () => {
-      const tfRuntime = faceapi.tf as unknown as { ready?: () => Promise<void> } | undefined;
-      if (tfRuntime && typeof tfRuntime.ready === "function") {
-        await tfRuntime.ready();
-      }
+  if (!cachedFastModelsPromise) {
+    cachedFastModelsPromise = (async () => {
+      await ensureTfReady(faceapi);
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
+        faceapi.nets.faceExpressionNet.loadFromUri(FACE_MODEL_URL),
+      ]);
+    })().catch((err) => {
+      cachedFastModelsPromise = null;
+      throw err;
+    });
+  }
+
+  await cachedFastModelsPromise;
+  if (!faceapi.nets.faceExpressionNet.isLoaded) {
+    await faceapi.nets.faceExpressionNet.loadFromUri(FACE_MODEL_URL);
+  }
+  if (!faceapi.nets.faceLandmark68Net.isLoaded) {
+    await faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL);
+  }
+  return faceapi;
+}
+
+/**
+ * Memuat paket model lengkap (~12 MB) untuk ekstraksi & pencocokan embedding identitas wajah.
+ */
+async function loadFaceApiModels(): Promise<FaceApiModule> {
+  const faceapi = await loadFastExpressionModels();
+
+  if (!cachedRecognitionModelsPromise) {
+    cachedRecognitionModelsPromise = (async () => {
       await Promise.all([
         faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_URL),
       ]);
     })().catch((err) => {
-      cachedModelsLoadedPromise = null;
+      cachedRecognitionModelsPromise = null;
       throw err;
     });
   }
 
-  await cachedModelsLoadedPromise;
+  await cachedRecognitionModelsPromise;
   return faceapi;
 }
 
@@ -115,6 +156,13 @@ export interface FaceDiagnostics {
   closestDistance?: number;
 }
 
+export interface DetectedFaceExpression {
+  zone: "kiri" | "depan" | "kanan";
+  expression: FaceExpressionKey;
+  confidence: number;
+  detectedAt: number;
+}
+
 export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
   const [registeredFaces, setRegisteredFaces] = useState<RegisteredFaceProfile[]>(() =>
     loadRegisteredFaces()
@@ -124,10 +172,13 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
   const [faceModelError, setFaceModelError] = useState<string | null>(null);
   const [recognizedMatch, setRecognizedMatch] = useState<RecognizedFaceMatch | null>(null);
   const [recognizedMatches, setRecognizedMatches] = useState<RecognizedFaceMatch[]>([]);
+  const [primaryFaceExpression, setPrimaryFaceExpression] = useState<DetectedFaceExpression | null>(null);
   const [faceDiagnostics, setFaceDiagnostics] = useState<FaceDiagnostics>({ facesInFrame: 0 });
 
   const registeredFacesRef = useRef<RegisteredFaceProfile[]>(registeredFaces);
   const recognizedMatchRef = useRef<RecognizedFaceMatch | null>(null);
+  const pendingCandidateRef = useRef<{ id: string; hits: number }>({ id: "", hits: 0 });
+  const primaryFaceExpressionRef = useRef<DetectedFaceExpression | null>(null);
   const isRecognizingRef = useRef(false);
   const lastRunMsRef = useRef(0);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -153,27 +204,30 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
   }, []);
 
   useEffect(() => {
-    if (!shouldPreload || registeredFaces.length === 0 || isFaceModelReady) return;
+    if (!shouldPreload || isFaceModelReady) return;
     let active = true;
-    loadFaceApiModels()
-      .then(() => {
+    loadFastExpressionModels()
+      .then((api) => {
         if (active) setIsFaceModelReady(true);
+        if (registeredFacesRef.current.length > 0 && !api.nets.faceRecognitionNet.isLoaded) {
+          void loadFaceApiModels().catch(() => {});
+        }
       })
       .catch((err) => {
         if (active) {
           setFaceModelError(
-            err instanceof Error ? err.message : "Gagal memuat model pengenalan wajah."
+            err instanceof Error ? err.message : "Gagal memuat model wajah & ekspresi."
           );
         }
       });
     return () => {
       active = false;
     };
-  }, [shouldPreload, registeredFaces.length, isFaceModelReady]);
+  }, [shouldPreload, isFaceModelReady]);
 
   const extractBestFaceFromCanvas = useCallback(
     async (faceapi: FaceApiModule, canvas: HTMLCanvasElement) => {
-      const ssdOpts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42, maxResults: 3 });
+      const ssdOpts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.58, maxResults: 3 });
       const detections = await faceapi
         .detectAllFaces(canvas, ssdOpts)
         .withFaceLandmarks()
@@ -190,6 +244,7 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
           best = detections[i];
         }
       }
+      if (best.detection.score < 0.62) return null;
       return best;
     },
     []
@@ -305,15 +360,6 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
           };
         }
 
-        // Sertakan juga orientasi cermin untuk kompatibilitas kamera depan & belakang
-        const mirrored = createMirroredCanvas(bestCanvas);
-        if (mirrored) {
-          const mirroredDet = await extractBestFaceFromCanvas(faceapi, mirrored);
-          if (mirroredDet) {
-            collectedDescriptors.push(mirroredDet.descriptor);
-          }
-        }
-
         const thumbnail = createFaceThumbnail(bestCanvas, bestBox);
         const nextProfiles = upsertRegisteredFaceBatch(
           cleanName,
@@ -400,11 +446,19 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
     return null;
   }, []);
 
+  const getActiveFaceExpression = useCallback((): DetectedFaceExpression | null => {
+    const current = primaryFaceExpressionRef.current;
+    if (!current) return null;
+    if (Date.now() - current.detectedAt <= MATCH_HOLD_WINDOW_MS) {
+      return current;
+    }
+    return null;
+  }, []);
+
   const recognizeFaceFromVideo = useCallback(
     async (video: HTMLVideoElement | null): Promise<RecognizedFaceMatch | null> => {
       if (typeof document !== "undefined" && document.hidden) return getActiveRecognizedMatch();
       const profiles = registeredFacesRef.current;
-      if (profiles.length === 0) return null;
       if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
         return getActiveRecognizedMatch();
       }
@@ -418,14 +472,24 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
       lastRunMsRef.current = now;
 
       try {
-        const faceapi = await loadFaceApiModels();
+        const faceapi = await loadFastExpressionModels();
         if (!isFaceModelReady) setIsFaceModelReady(true);
+
+        const canRunIdentity =
+          profiles.length > 0 &&
+          faceapi.nets.ssdMobilenetv1.isLoaded &&
+          faceapi.nets.faceLandmark68Net.isLoaded &&
+          faceapi.nets.faceRecognitionNet.isLoaded;
+
+        if (profiles.length > 0 && !canRunIdentity) {
+          void loadFaceApiModels().catch(() => {});
+        }
 
         if (!workCanvasRef.current) {
           workCanvasRef.current = document.createElement("canvas");
         }
         const canvas = workCanvasRef.current;
-        const targetW = Math.min(640, video.videoWidth);
+        const targetW = Math.min(canRunIdentity ? 640 : 416, video.videoWidth);
         const scale = targetW / video.videoWidth;
         const targetH = Math.max(1, Math.round(video.videoHeight * scale));
         if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -437,16 +501,32 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
         if (!ctx) return getActiveRecognizedMatch();
         ctx.drawImage(video, 0, 0, targetW, targetH);
 
-        const detections = await faceapi
-          .detectAllFaces(
-            canvas,
-            new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4, maxResults: 4 })
-          )
-          .withFaceLandmarks()
-          .withFaceDescriptors();
+        const detections = canRunIdentity
+          ? await faceapi
+              .detectAllFaces(
+                canvas,
+                new faceapi.SsdMobilenetv1Options({ minConfidence: 0.38, maxResults: 4 })
+              )
+              .withFaceLandmarks()
+              .withFaceExpressions()
+              .withFaceDescriptors()
+          : (
+              await faceapi
+                .detectAllFaces(
+                  canvas,
+                  new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.36 })
+                )
+                .withFaceLandmarks()
+                .withFaceExpressions()
+            ).map((d) => ({
+              ...d,
+              descriptor: null as Float32Array | null,
+            }));
 
         let bestMatch: RecognizedFaceMatch | null = null;
         let bestBoxArea = 0;
+        let bestFaceExpr: DetectedFaceExpression | null = null;
+        let bestExprArea = 0;
         let closestName: string | undefined;
         let closestDistance = Infinity;
         const matchedById = new Map<string, { match: RecognizedFaceMatch; area: number }>();
@@ -458,27 +538,61 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
           const zone: "kiri" | "depan" | "kanan" =
             centerXRatio < 0.34 ? "kiri" : centerXRatio > 0.66 ? "kanan" : "depan";
 
-          for (const profile of profiles) {
-            for (const sample of profile.descriptors) {
-              const d = euclideanFaceDistance(det.descriptor, sample);
-              if (d < closestDistance) {
-                closestDistance = d;
-                closestName = profile.name;
+          const expr = pickDominantExpression(
+            det.expressions as unknown as Record<string, number> | undefined
+          );
+
+          if (expr && area >= bestExprArea) {
+            bestExprArea = area;
+            bestFaceExpr = {
+              zone,
+              expression: expr.key,
+              confidence: expr.confidence,
+              detectedAt: Date.now(),
+            };
+          }
+
+          if (
+            det.descriptor &&
+            profiles.length > 0 &&
+            det.detection.score >= MIN_IDENTITY_DET_SCORE &&
+            box.width >= MIN_IDENTITY_BOX_PX &&
+            box.height >= MIN_IDENTITY_BOX_PX
+          ) {
+            for (const profile of profiles) {
+              for (const sample of profile.descriptors) {
+                const d = euclideanFaceDistance(det.descriptor, sample);
+                if (d < closestDistance) {
+                  closestDistance = d;
+                  closestName = profile.name;
+                }
+              }
+            }
+
+            const matched = matchFaceDescriptor(det.descriptor, profiles, zone);
+            if (matched) {
+              if (expr) {
+                matched.expression = expr.key;
+                matched.expressionConfidence = expr.confidence;
+              }
+              const prev = matchedById.get(matched.id);
+              if (!prev || matched.confidence > prev.match.confidence) {
+                matchedById.set(matched.id, { match: matched, area });
+              }
+              if (area >= bestBoxArea) {
+                bestBoxArea = area;
+                bestMatch = matched;
               }
             }
           }
+        }
 
-          const matched = matchFaceDescriptor(det.descriptor, profiles, zone);
-          if (matched) {
-            const prev = matchedById.get(matched.id);
-            if (!prev || matched.confidence > prev.match.confidence) {
-              matchedById.set(matched.id, { match: matched, area });
-            }
-            if (area >= bestBoxArea) {
-              bestBoxArea = area;
-              bestMatch = matched;
-            }
-          }
+        if (bestFaceExpr) {
+          primaryFaceExpressionRef.current = bestFaceExpr;
+          setPrimaryFaceExpression(bestFaceExpr);
+        } else if (!getActiveFaceExpression() && primaryFaceExpressionRef.current !== null) {
+          primaryFaceExpressionRef.current = null;
+          setPrimaryFaceExpression(null);
         }
 
         setFaceDiagnostics({
@@ -494,10 +608,31 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
           .map((item) => item.match);
 
         if (bestMatch) {
-          recognizedMatchRef.current = bestMatch;
-          setRecognizedMatch(bestMatch);
-          setRecognizedMatches(sortedMatches);
-          return bestMatch;
+          const prevCand = pendingCandidateRef.current;
+          const nextHits = prevCand.id === bestMatch.id ? prevCand.hits + 1 : 1;
+          pendingCandidateRef.current = { id: bestMatch.id, hits: nextHits };
+
+          // Konfirmasi 2 frame berturut-turut kecuali sangat yakin (distance <= 0.35)
+          const isConfirmed = nextHits >= 2 || bestMatch.distance <= 0.35;
+          if (isConfirmed) {
+            recognizedMatchRef.current = bestMatch;
+            setRecognizedMatch(bestMatch);
+            setRecognizedMatches(sortedMatches);
+            return bestMatch;
+          }
+          return null;
+        }
+
+        pendingCandidateRef.current = { id: "", hits: 0 };
+
+        // Jika terlihat wajah di kamera tetapi tidak cocok dengan profil mana pun, langsung bersihkan identitas lama agar tidak menempel ke orang asing
+        if (detections.length > 0) {
+          if (recognizedMatchRef.current !== null) {
+            recognizedMatchRef.current = null;
+            setRecognizedMatch(null);
+            setRecognizedMatches([]);
+          }
+          return null;
         }
 
         const active = getActiveRecognizedMatch();
@@ -514,13 +649,14 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
         isRecognizingRef.current = false;
       }
     },
-    [getActiveRecognizedMatch, isFaceModelReady]
+    [getActiveFaceExpression, getActiveRecognizedMatch, isFaceModelReady]
   );
 
   return {
     registeredFaces,
     recognizedMatch,
     recognizedMatches,
+    primaryFaceExpression,
     faceDiagnostics,
     isFaceModelLoading,
     isFaceModelReady,
@@ -532,5 +668,6 @@ export function useBijalanFaceRecognition(shouldPreload: boolean = false) {
     clearAllFaces,
     recognizeFaceFromVideo,
     getActiveRecognizedMatch,
+    getActiveFaceExpression,
   };
 }

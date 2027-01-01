@@ -45,11 +45,77 @@ interface NavigatorWithBluetooth {
   };
 }
 
+export type ToFConnectionMode = "wifi" | "ble" | null;
+
+const ESP_HOST_STORAGE_KEY = "bijalan_esp8266_host_v1";
+const DEFAULT_ESP8266_HOST = "192.168.4.1";
+
+function normalizeEspHost(input: string): string {
+  const cleaned = input
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    ?.trim();
+  return cleaned || DEFAULT_ESP8266_HOST;
+}
+
 export function useBluetoothDistanceSensor() {
   const [distanceCm, setDistanceCm] = useState<number | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [connectionMode, setConnectionMode] = useState<ToFConnectionMode>(null);
+  const [espHost, setEspHostState] = useState<string>(() => {
+    if (typeof window === "undefined") return DEFAULT_ESP8266_HOST;
+    try {
+      const saved = window.localStorage.getItem(ESP_HOST_STORAGE_KEY);
+      return saved ? normalizeEspHost(saved) : DEFAULT_ESP8266_HOST;
+    } catch {
+      return DEFAULT_ESP8266_HOST;
+    }
+  });
+
+  const connectionModeRef = useRef<ToFConnectionMode>(null);
+  const wifiHostRef = useRef<string>(espHost);
+  const wifiIntervalRef = useRef<number | null>(null);
+  const wifiAbortRef = useRef<AbortController | null>(null);
+  const wifiPollingInFlightRef = useRef<boolean>(false);
+  const wifiSmoothedRef = useRef<number | null>(null);
+  const wifiFailCountRef = useRef<number>(0);
+
+  const setEspHost = useCallback((nextHost: string) => {
+    const normalized = normalizeEspHost(nextHost);
+    wifiHostRef.current = normalized;
+    setEspHostState(normalized);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(ESP_HOST_STORAGE_KEY, normalized);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    return normalized;
+  }, []);
+
+  const stopWifiPolling = useCallback(() => {
+    if (wifiIntervalRef.current !== null) {
+      window.clearInterval(wifiIntervalRef.current);
+      wifiIntervalRef.current = null;
+    }
+    if (wifiAbortRef.current) {
+      wifiAbortRef.current.abort();
+      wifiAbortRef.current = null;
+    }
+    wifiPollingInFlightRef.current = false;
+    wifiSmoothedRef.current = null;
+    wifiFailCountRef.current = 0;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopWifiPolling();
+    };
+  }, [stopWifiPolling]);
 
   const deviceRef = useRef<BleDeviceLike | null>(null);
   const hapticCharRef = useRef<BleCharacteristicLike | null>(null);
@@ -93,6 +159,10 @@ export function useBluetoothDistanceSensor() {
    */
   const sendHapticLevel = useCallback(
     (level: BleHapticLevel) => {
+      if (connectionModeRef.current === "wifi") {
+        // ESP8266 hanya berfungsi sebagai sensor jarak ToF tanpa motor getar
+        return;
+      }
       if (!hapticCharRef.current) return;
       const now = Date.now();
       const sameLevel = lastSentHapticRef.current.level === level;
@@ -109,7 +179,7 @@ export function useBluetoothDistanceSensor() {
   /**
    * Menyambungkan ke modul fisik sensor jarak & getar via Web Bluetooth API (Google Chrome / Edge di Android)
    */
-  const connect = useCallback(async () => {
+  const connectBle = useCallback(async () => {
     setErrorMessage(null);
 
     if (typeof window === "undefined" || !("bluetooth" in navigator)) {
@@ -214,13 +284,196 @@ export function useBluetoothDistanceSensor() {
     };
   }, []);
 
+  const connect = useCallback(async () => {
+    stopWifiPolling();
+    connectionModeRef.current = "ble";
+    setConnectionMode("ble");
+    await connectBle();
+  }, [connectBle, stopWifiPolling]);
+
+  const disconnectSensor = useCallback(() => {
+    stopWifiPolling();
+    disconnect();
+    connectionModeRef.current = null;
+    setConnectionMode(null);
+  }, [disconnect, stopWifiPolling]);
+
+  const connectWifi = useCallback(
+    async (hostOverride?: string) => {
+      const targetHost = setEspHost(hostOverride ?? wifiHostRef.current);
+      stopWifiPolling();
+      disconnect();
+      connectionModeRef.current = null;
+      setConnectionMode(null);
+
+      if (
+        typeof window !== "undefined" &&
+        window.location.protocol === "https:" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"
+      ) {
+        setErrorMessage(
+          "Browser HTTPS memblokir koneksi lokal ESP8266. Buka web lewat http://localhost:3000 (atau gunakan adb reverse)."
+        );
+        return;
+      }
+
+      setIsConnecting(true);
+      setErrorMessage(null);
+      wifiSmoothedRef.current = null;
+      wifiFailCountRef.current = 0;
+
+      const fetchStatusFromHost = async (host: string, timeoutMs: number) => {
+        const controller = new AbortController();
+        wifiAbortRef.current = controller;
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(`http://${host}/status`, {
+            method: "GET",
+            mode: "cors",
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = (await res.json()) as {
+            ok?: boolean;
+            distanceCm?: number;
+          };
+          return data;
+        } finally {
+          window.clearTimeout(timer);
+          if (wifiAbortRef.current === controller) {
+            wifiAbortRef.current = null;
+          }
+        }
+      };
+
+      const discoverEspHost = async (): Promise<string | null> => {
+        // 1. Coba mDNS jika didukung OS/browser
+        try {
+          await fetchStatusFromHost("bijalan-tof.local", 1100);
+          return "bijalan-tof.local";
+        } catch {
+          // Lanjut ke auto-discovery lewat backend lokal
+        }
+
+        // 2. Coba endpoint discovery Next.js (UDP beacon / scan subnet hotspot)
+        try {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 4500);
+          const res = await fetch("/api/tof/discover", {
+            method: "GET",
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          window.clearTimeout(timer);
+          if (res.ok) {
+            const payload = (await res.json()) as { ok?: boolean; ip?: string | null };
+            if (payload?.ok && payload?.ip) {
+              return payload.ip;
+            }
+          }
+        } catch {
+          // Abaikan jika backend discovery tidak tersedia
+        }
+
+        return null;
+      };
+
+      const applyDistanceSample = (rawCm: unknown) => {
+        if (typeof rawCm !== "number" || !Number.isFinite(rawCm)) return;
+        if (rawCm >= 999 || rawCm <= 0) {
+          wifiSmoothedRef.current = null;
+          setDistanceCm(null);
+          return;
+        }
+        const prev = wifiSmoothedRef.current;
+        const smoothed = prev === null ? rawCm : 0.6 * rawCm + 0.4 * prev;
+        wifiSmoothedRef.current = smoothed;
+        setDistanceCm(Math.round(smoothed));
+      };
+
+      let resolvedHost = targetHost;
+      try {
+        let initial: { ok?: boolean; distanceCm?: number };
+        try {
+          initial = await fetchStatusFromHost(resolvedHost, 1600);
+        } catch (firstErr) {
+          if (hostOverride && hostOverride.trim().length > 0) {
+            throw firstErr;
+          }
+          const discovered = await discoverEspHost();
+          if (!discovered) {
+            throw firstErr;
+          }
+          resolvedHost = setEspHost(discovered);
+          initial = await fetchStatusFromHost(resolvedHost, 2000);
+        }
+
+        connectionModeRef.current = "wifi";
+        setConnectionMode("wifi");
+        setIsConnected(true);
+        setIsConnecting(false);
+        setErrorMessage(null);
+        applyDistanceSample(initial.distanceCm);
+
+        wifiIntervalRef.current = window.setInterval(() => {
+          if (
+            connectionModeRef.current !== "wifi" ||
+            wifiPollingInFlightRef.current
+          ) {
+            return;
+          }
+          wifiPollingInFlightRef.current = true;
+          fetchStatusFromHost(resolvedHost, 1400)
+            .then((sample) => {
+              wifiFailCountRef.current = 0;
+              applyDistanceSample(sample.distanceCm);
+            })
+            .catch(() => {
+              wifiFailCountRef.current += 1;
+              if (wifiFailCountRef.current >= 10) {
+                stopWifiPolling();
+                connectionModeRef.current = null;
+                setConnectionMode(null);
+                setIsConnected(false);
+                setDistanceCm(null);
+                setErrorMessage(
+                  `Sinyal Wi-Fi ESP8266 (${resolvedHost}) terputus.`
+                );
+              }
+            })
+            .finally(() => {
+              wifiPollingInFlightRef.current = false;
+            });
+        }, 120);
+      } catch {
+        stopWifiPolling();
+        connectionModeRef.current = null;
+        setConnectionMode(null);
+        setIsConnected(false);
+        setIsConnecting(false);
+        setErrorMessage(
+          `ESP8266 belum ditemukan (${resolvedHost}). Pastikan ESP8266 & perangkat ini tersambung ke Wi-Fi/Hotspot yang sama.`
+        );
+      }
+    },
+    [disconnect, setEspHost, stopWifiPolling]
+  );
+
   return {
     distanceCm,
     isConnected,
     isConnecting,
     errorMessage,
+    connectionMode: isConnected ? connectionMode : null,
+    espHost,
+    setEspHost,
     connect,
-    disconnect,
+    connectWifi,
+    disconnect: disconnectSensor,
     sendHapticLevel,
   };
 }

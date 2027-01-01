@@ -181,7 +181,8 @@ export function useBijalanTTS(
       if (!text) return;
 
       const objKey = result.detectedObject?.label ?? "none";
-      const key = `__dino_${language}_${result.recommendedAction}_${objKey}_${result.floorAlert}_${result.isTooDark ? "dark" : level === 0 ? "safe" : "obs"}`;
+      const exprKey = result.detectedObject?.expression ?? "neutral";
+      const key = `__dino_${language}_${result.recommendedAction}_${objKey}_${exprKey}_${result.floorAlert}_${result.isTooDark ? "dark" : level === 0 ? "safe" : "obs"}`;
       const throttle = level === 2 ? 1400 : level === 1 ? 2500 : 5000;
       if (now - (lastSpokenTimeRef.current[key] ?? 0) < throttle) return;
       lastSpokenTimeRef.current[key] = now;

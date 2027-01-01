@@ -18,7 +18,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <TalkbackProvider>
       <AccessibilityProvider>
-      <div className="min-h-screen bg-[#F9FAFB] sm:py-8 flex items-center justify-center font-sans text-slate-800 selection:bg-[#00B894]/20">
+      <div className="min-h-[100dvh] sm:min-h-screen bg-[#F9FAFB] sm:py-8 flex items-center justify-center font-sans text-slate-800 selection:bg-[#00B894]/20 overflow-x-hidden">
         <div
           id="app-phone-shell"
           className="w-full max-w-[450px] h-[100dvh] sm:h-[min(850px,calc(100dvh-4rem))] bg-[#f4f6fc] sm:rounded-[2.5rem] sm:shadow-2xl overflow-hidden relative flex flex-col"
@@ -138,7 +138,7 @@ function NavItem({ href, icon, label, isActive }: {
     <Link
       href={href}
       aria-label={label}
-      className="flex flex-col items-center gap-1.5 w-14 group relative cursor-pointer"
+      className="flex flex-col items-center gap-1.5 min-w-[56px] w-auto px-1 group relative cursor-pointer"
     >
       <div className={`
         relative flex items-center justify-center z-20 h-6 w-full

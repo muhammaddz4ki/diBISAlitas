@@ -233,7 +233,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       {/* Hidden Google Translate Mount Container */}
       <div
         id="google_translate_element"
-        className="notranslate pointer-events-none fixed -top-[9999px] -left-[9999px] opacity-0 overflow-hidden"
+        className="notranslate pointer-events-none fixed -top-[9999px] -left-[9999px] w-0 h-0 opacity-0 overflow-hidden"
         style={{ display: "none" }}
         aria-hidden="true"
       />
